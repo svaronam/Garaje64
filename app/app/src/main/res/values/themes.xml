@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fondo">#14161A</color>
+    <color name="naranja">#FF7A1A</color>
+    <style name="Tema" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:statusBarColor">@color/fondo</item>
+        <item name="android:navigationBarColor">#1D2026</item>
+        <item name="android:colorAccent">@color/naranja</item>
+    </style>
+</resources>

@@ -1,0 +1,11 @@
+# Datos personales del servidor (colección, claves, fotos)
+servidor/datos/
+__pycache__/
+*.pyc
+# Android
+app/.gradle/
+app/build/
+app/app/build/
+app/local.properties
+.idea/
+*.iml

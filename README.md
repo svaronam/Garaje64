@@ -1,0 +1,59 @@
+# Garaje64
+
+Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini GT, Kaido House, Pop Race, Tarmac Works…) autoalojado en una Raspberry Pi, con app Android. Catálogo importado de las wikis, escáner por foto con IA y la colección tasada a diario como una cartera de acciones con precios de Wallapop, Vinted y eBay.
+
+<p>
+<img src="docs/garaje64-cartera.webp" width="200" alt="Cartera: valor de la colección y gráfico de 3 meses">
+<img src="docs/garaje64-filtro.webp" width="200" alt="Gráfico filtrado por marcas, consultando un día concreto">
+<img src="docs/garaje64-posiciones.webp" width="200" alt="Posiciones con minigráfico y variación">
+<img src="docs/garaje64-detalle.webp" width="200" alt="Detalle de una pieza con su histórico y la última tasación">
+</p>
+
+<sub>Capturas con datos de prueba.</sub>
+
+## Arquitectura
+- **Servidor** (`servidor/`): Python 3 solo con la librería estándar (`http.server`, `sqlite3`, `urllib`), sin dependencias. Panel web móvil en un único HTML con JavaScript sin frameworks y gráficos SVG propios. Servicio de systemd en la Pi, acceso por Tailscale.
+- **App** (`app/`): Android en Kotlin. Un WebView sobre el panel con puente nativo para cámara, compartir imagen/texto y cambiar de servidor. Se compila en GitHub Actions.
+- **Datos**: SQLite con la colección, el catálogo, las cotizaciones y una foto diaria de la cartera (base del histórico).
+
+## Qué hace
+- **Garaje**: tu colección con foto, marca, año, serie, color, formato (blister/suelto/caja), cantidad, etiquetas (TH, STH, RLC, Premium, Elite 64…), precio pagado y valor estimado. Filtros por marca, año, serie y etiqueta; vista cuadrícula o lista.
+- **Wishlist**: lo que te falta, con botón «¡Lo tengo!» para pasarlo al garaje. Se comparte como imagen o texto (WhatsApp, etc.).
+- **Catálogo**: se importa de Hot Wheels Wiki y Matchbox Wiki (listas por año). Cada resultado indica si ya lo tienes (y cuántos) o si está en tu wishlist, para no comprar repetidos. Los modelos de otras marcas (Mini GT, Kaido House, Pop Race, Tarmac…) se crean a mano y quedan en el catálogo.
+- **Escáner**: foto → Gemini identifica el coche → te propone coincidencias del catálogo para añadirlo con un toque.
+- **Repetidos y venta**: duplicados y piezas marcadas en venta, con precio de venta y botón para copiar un texto de anuncio para Wallapop.
+- **Cartera** (v0.2.x): la colección tasada como una cartera de acciones. Valor total, variación del día y del periodo, gráfico 7D/1M/3M/1A/Todo (desliza el dedo para ver cada día), filtro por una o varias marcas, ganancia frente a lo invertido y lista de posiciones con minigráfico (ordenable por valor, las que más suben o las que más bajan). Al tocar una pieza ves su propio gráfico y la última tasación. Debajo sigue el desglose por marca, año y serie.
+
+## Cómo se tasa
+- Cada día, a la hora de Ajustes (04:30 por defecto), el servidor busca cada pieza en **Wallapop**, **Vinted** y **eBay** (anuncios en venta). De eBay solo cuentan los vendedores ubicados en la Unión Europea. Vinted se consulta como visitante anónimo, sin usar ninguna cuenta.
+- Descarta lotes, packs, piezas sueltas de repuesto y precios fuera de lo normal. Si la pieza no es TH, STH o RLC, ignora esos anuncios (y al revés).
+- Toma la mediana y la suaviza con el valor anterior (ajustable) para que un día raro no dispare el gráfico.
+- Cada día guarda una foto de la colección, así que el histórico se mantiene aunque vendas o borres piezas. Las altas no cuentan como subida: la variación compara el valor de cada pieza consigo misma.
+- Por pieza: «Tasar a diario: No» usa tu valor estimado fijo; «Búsqueda para tasar» sirve para afinar la búsqueda si la automática encuentra cosas que no son (pruébala con «Probar tasación»).
+- eBay necesita el App ID y el Cert ID de tu cuenta de desarrollador (los mismos de Wallapop Control). Sin ellos, solo se usan Wallapop y Vinted.
+- Ojo: son precios de anuncios, no de ventas cerradas. Sirven para ver la tendencia, pero suelen quedar algo por encima de lo que se paga de verdad.
+
+## Servidor (homelab2)
+Solo usa Python 3 de serie, no hace falta `pip install`.
+
+```bash
+# Copia la carpeta "servidor" a la Pi (p. ej. por la unidad de red B:) como ~/garaje64
+cd ~/garaje64
+bash instalar.sh
+```
+Panel: `http://homelab2:8796` (o la IP de Tailscale). Para probar antes en el PC: `python garaje64.py` y abre `http://localhost:8796`.
+
+Después, en el panel: **Más → Ajustes**
+1. Pega la API key de Gemini (la misma de OpoTest sirve).
+2. Pulsa **Importar / actualizar** para bajar el catálogo (tarda unos minutos la primera vez).
+
+Datos (fuera del repo, ver `.gitignore`): `datos/garaje64.db` (colección, catálogo, tasaciones e histórico diario), `datos/fotos/`, `datos/config.json`. Las fuentes del catálogo se pueden ampliar en `config.json` → `fuentes`.
+
+## APK
+Carpeta `app`. Dos opciones:
+- **GitHub Actions**: se compila sola al hacer push en `app/` (o lánzala a mano: Actions → «Compilar APK Garaje64»). La APK queda en los artefactos de la ejecución.
+- **Android Studio**: abre la carpeta `app` y Build → Build APK.
+
+La firma es fija (`app/app/garaje64.keystore`), así que cada versión nueva se instala encima sin desinstalar. Al abrirla pide la dirección del servidor; se cambia luego en Ajustes → Cambiar servidor.
+
+Datos del catálogo: Hot Wheels Wiki y Matchbox Wiki (Fandom), licencia CC BY-SA.

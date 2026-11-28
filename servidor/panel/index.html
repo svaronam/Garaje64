@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<title>Garaje64</title>
+<style>
+:root{
+  --bg:#14161a; --panel:#1d2026; --panel2:#262a32; --line:#323743;
+  --txt:#eef0f3; --dim:#9aa1ad; --acc:#ff7a1a; --acc2:#ffb066;
+  --ok:#3ecf8e; --warn:#f5c04a; --bad:#ff5d5d; --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 16px 8px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:.3px}
+.brand svg{flex:none}
+.brand small{font-weight:500;color:var(--dim);font-size:12px;margin-left:auto}
+main{padding:12px 16px 110px;max-width:900px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);
+  display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;background:none;border:0;color:var(--dim);font:600 11px system-ui;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0}
+nav button svg{width:22px;height:22px}
+nav button.on{color:var(--acc)}
+nav .scan{flex:none;width:58px;height:58px;margin-top:-26px;border-radius:50%;background:var(--acc);color:#1a0d00;box-shadow:0 4px 16px #0008;justify-content:center}
+nav .scan svg{width:28px;height:28px}
+h2{font-size:17px;margin:4px 0 12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input,select,textarea{width:100%;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);border-color:transparent}
+label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
+.btn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font:600 14px system-ui;cursor:pointer}
+.btn.p{background:var(--acc);color:#1a0d00;border-color:var(--acc)}
+.btn.bad{color:var(--bad)}
+.btn.sm{padding:6px 10px;font-size:13px}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px}
+.filters .full{grid-column:1/-1}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:8px;scrollbar-width:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--panel);color:var(--dim);border-radius:999px;padding:5px 11px;font-size:13px}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#1a0d00;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column;position:relative}
+.card .img{aspect-ratio:4/3;background:#0d0f12 center/contain no-repeat;display:flex;align-items:center;justify-content:center;color:#3a404c}
+.card .b{padding:8px 10px 10px}
+.card .n{font-weight:700;font-size:14px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .m{color:var(--dim);font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{position:absolute;top:6px;left:6px;background:#000a;color:#fff;border-radius:8px;padding:2px 7px;font-size:11px;font-weight:700}
+.badge.r{left:auto;right:6px}
+.badge.own{background:var(--ok);color:#002b17}
+.badge.wish{background:var(--warn);color:#2b2000}
+.badge.x{background:var(--acc);color:#1a0d00}
+.acts{display:flex;gap:6px;padding:0 10px 10px}
+.acts .btn{flex:1;padding:7px 4px;font-size:12px}
+.empty{color:var(--dim);text-align:center;padding:40px 10px}
+.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.kpi b{display:block;font-size:22px}
+.kpi span{color:var(--dim);font-size:12px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:12px}
+.bar{display:grid;grid-template-columns:110px 1fr 46px;gap:8px;align-items:center;font-size:13px;margin:5px 0}
+.bar i{display:block;height:9px;border-radius:5px;background:var(--acc)}
+.bar .k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
+.bar .v{text-align:right}
+.modal{position:fixed;inset:0;z-index:20;background:#000a;display:none;align-items:flex-end;justify-content:center}
+.modal.on{display:flex}
+.sheet{background:var(--panel);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
+.sheet h3{margin:0 0 8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photo{width:100%;aspect-ratio:4/3;border-radius:12px;background:#0d0f12 center/contain no-repeat;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--dim);cursor:pointer}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000d;color:#fff;padding:10px 16px;border-radius:10px;z-index:40;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
+.toast.on{opacity:1}
+.list .it{display:flex;gap:10px;align-items:center;padding:10px;border-bottom:1px solid var(--line)}
+.list .it .th{width:64px;height:48px;border-radius:8px;flex:none;background:#0d0f12 center/contain no-repeat}
+.list .it .t{flex:1;min-width:0}
+.list .it .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-height:220px;overflow:auto;white-space:pre-wrap}
+.spin{width:36px;height:36px;border:4px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:s 1s linear infinite;margin:20px auto}
+@keyframes s{to{transform:rotate(360deg)}}
+.hide{display:none!important}
+.muted{color:var(--dim);font-size:13px}
+.seg{display:flex;background:var(--panel2);border-radius:10px;padding:3px;margin-bottom:10px}
+.seg button{flex:1;background:none;border:0;color:var(--dim);padding:8px;border-radius:8px;font:600 13px system-ui}
+.seg button.on{background:var(--acc);color:#1a0d00}
+@media(min-width:640px){.kpis{grid-template-columns:repeat(4,1fr)}}
+.pf-head{padding:4px 2px 8px}
+.pf-val{font-size:34px;font-weight:800;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.pf-cambio{font-size:14px;font-weight:600;margin-top:2px;min-height:20px}
+.up{color:var(--ok)}.down{color:var(--bad)}.flat{color:var(--dim)}
+.pf-chart{height:210px;margin:6px -6px 10px;touch-action:pan-y;user-select:none}
+.pf-chart svg{display:block;width:100%;height:100%}
+.pf-chart text{fill:var(--dim);font-size:10px;font-family:system-ui}
+.seg.sm{margin:0}.seg.sm button{padding:5px 9px;font-size:12px}
+.pos{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+.pos:last-child{border-bottom:0}
+.pos .th{width:40px;height:32px;border-radius:7px;flex:none;background:#0d0f12 center/contain no-repeat}
+.pos .t{flex:1;min-width:0}.pos .t b,.pos .t div{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pos .t b{font-size:14px}
+.pos .r{text-align:right;flex:none;min-width:68px}
+.pos>svg{flex:none}
+.pos .r b{display:block;font-size:14px;font-variant-numeric:tabular-nums}
+.pct{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-top:2px}
+.pct.up{background:#3ecf8e22}.pct.down{background:#ff5d5d22}.pct.flat{background:#ffffff10}
+.ck{display:flex!important;gap:6px;align-items:center;font-size:14px;color:var(--txt)!important;margin:0!important}
+.ck input{width:auto}
+.kpi b.s{font-size:17px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ff7a1a"/><path d="M10 38c2-8 8-12 16-13l6-6h12l7 7c4 1 6 4 6 8v4H10z" fill="#1a0d00"/><circle cx="21" cy="42" r="6" fill="#14161a" stroke="#ffb066" stroke-width="3"/><circle cx="45" cy="42" r="6" fill="#14161a" stroke="#ffb066" stroke-width="3"/></svg>
+    <span id="title">Garaje</span>
+    <small id="ver"></small>
+  </div>
+</header>
+
+<main>
+  <!-- GARAJE / WISHLIST / VENTA comparten vista -->
+  <section id="v-piezas">
+    <div class="seg" id="segVista">
+      <button data-v="grid" class="on">Cuadrícula</button><button data-v="list">Lista</button>
+    </div>
+    <div class="filters">
+      <input class="full" id="fq" placeholder="Buscar en tu colección…" type="search">
+      <select id="fmarca"><option value="">Todas las marcas</option></select>
+      <select id="fanio"><option value="">Todos los años</option></select>
+      <select id="fserie"><option value="">Todas las series</option></select>
+      <select id="forden">
+        <option value="">Recientes</option><option value="nombre">Nombre</option>
+        <option value="marca">Marca/serie</option><option value="anio">Año</option><option value="valor">Valor</option>
+      </select>
+    </div>
+    <div class="chips" id="ftags">
+      <button class="chip" data-t="">Todo</button><button class="chip" data-t="treasure hunt">TH</button>
+      <button class="chip" data-t="super treasure">STH</button><button class="chip" data-t="rlc">RLC</button>
+      <button class="chip" data-t="premium">Premium</button><button class="chip" data-t="elite">Elite 64</button>
+    </div>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <span class="muted" id="cuenta"></span>
+      <span class="row">
+        <button class="btn sm hide" id="bShare">Compartir</button>
+        <button class="btn sm p" id="bNueva">+ Añadir</button>
+      </span>
+    </div>
+    <div id="piezas"></div>
+  </section>
+
+  <section id="v-catalogo" class="hide">
+    <div class="filters">
+      <input class="full" id="cq" placeholder="Buscar modelo, toy # o serie…" type="search">
+      <select id="cmarca"><option value="">Todas las marcas</option></select>
+      <select id="canio"><option value="">Todos los años</option></select>
+      <select class="full" id="cserie"><option value="">Todas las series</option></select>
+    </div>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <span class="muted" id="ccuenta"></span>
+      <button class="btn sm" id="bCatNuevo">+ Modelo nuevo</button>
+    </div>
+    <div class="grid" id="catalogo"></div>
+    <div style="text-align:center;margin:14px"><button class="btn hide" id="bMas">Cargar más</button></div>
+  </section>
+
+  <section id="v-escanear" class="hide">
+    <h2>Escanear un coche</h2>
+    <p class="muted">Haz una foto al blister o al coche suelto. La IA lo identifica y lo busca en el catálogo.</p>
+    <div class="photo" id="scanFoto">Pulsa para hacer la foto</div>
+    <input type="file" accept="image/*" capture="environment" id="scanInput" class="hide">
+    <div id="scanRes"></div>
+  </section>
+
+  <section id="v-cartera" class="hide">
+    <div class="pf-head">
+      <div class="muted" id="pfEtiq">Valor de la colección</div>
+      <div class="pf-val" id="pfVal">—</div>
+      <div class="pf-cambio" id="pfCambio"></div>
+    </div>
+    <div class="pf-chart" id="pfChart"></div>
+    <div class="seg" id="pfRango"><button data-r="7D">7D</button><button data-r="1M">1M</button><button data-r="3M">3M</button><button data-r="1A">1A</button><button data-r="TODO">Todo</button></div>
+    <div class="chips" id="pfMarcas"></div>
+    <div class="kpis" id="pfKpis"></div>
+    <div class="row" style="justify-content:space-between;margin:4px 0 8px">
+      <b>Posiciones</b>
+      <div class="seg sm" id="pfOrden"><button data-o="valor" class="on">Valor</button><button data-o="sube">Suben</button><button data-o="baja">Bajan</button></div>
+    </div>
+    <div class="box" style="padding:0" id="pfPos"></div>
+    <div class="row" style="justify-content:space-between">
+      <span class="muted" id="pfUlt"></span>
+      <button class="btn sm" id="bTasar">Tasar ahora</button>
+    </div>
+    <pre class="log hide" id="tLog" style="margin-top:8px"></pre>
+    <h2 style="margin-top:20px">Desglose</h2>
+    <div id="stats"></div>
+  </section>
+
+  <section id="v-ajustes" class="hide">
+    <h2>Ajustes</h2>
+    <div class="box">
+      <label>API key de Gemini (para el escáner)</label>
+      <input id="aKey" placeholder="AIza…" autocomplete="off">
+      <div class="two">
+        <div><label>Modelo</label><input id="aModelo"></div>
+        <div><label>Moneda</label><input id="aMoneda"></div>
+      </div>
+      <div style="margin-top:12px"><button class="btn p" id="bGuardar">Guardar</button></div>
+    </div>
+    <div class="box">
+      <b>Tasación diaria</b>
+      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (solo vendedores de la UE) y usa la mediana de los anuncios (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
+      <div class="two">
+        <div><label>Automática</label><select id="aTasAuto"><option value="1">Sí</option><option value="0">No</option></select></div>
+        <div><label>Hora</label><input id="aTasHora" type="time"></div>
+      </div>
+      <label>Fuentes</label>
+      <div class="row" style="gap:18px"><label class="ck"><input type="checkbox" id="aFW"> Wallapop</label><label class="ck"><input type="checkbox" id="aFV"> Vinted</label><label class="ck"><input type="checkbox" id="aFE"> eBay (UE)</label></div>
+      <div class="two">
+        <div><label>eBay App ID</label><input id="aEbayId" autocomplete="off"></div>
+        <div><label>eBay Cert ID</label><input id="aEbayCert" autocomplete="off"></div>
+      </div>
+      <label>Suavizado (0 = precio del día tal cual · 0,8 = muy estable)</label><input id="aSuav" inputmode="decimal">
+      <div style="margin-top:12px"><button class="btn p" id="bGuardar2">Guardar</button></div>
+    </div>
+    <div class="box">
+      <b>Catálogo</b>
+      <p class="muted">Importa las listas por año desde las wikis (Hot Wheels Wiki, Matchbox Wiki). La primera vez tarda unos minutos. Puedes repetirlo cuando quieras: solo añade lo nuevo.</p>
+      <div class="two">
+        <select id="iMarca"><option value="">Todas las fuentes</option></select>
+        <input id="iAnio" type="number" placeholder="Año (vacío = todos)">
+      </div>
+      <div style="margin-top:10px"><button class="btn p" id="bImportar">Importar / actualizar</button></div>
+      <pre class="log hide" id="iLog"></pre>
+    </div>
+    <div class="box">
+      <b>Copia de seguridad</b>
+      <p class="muted">Descarga tu colección y los modelos que hayas creado a mano (JSON). Las fotos están en la carpeta datos/fotos del servidor.</p>
+      <a class="btn" href="/api/exportar" download>Descargar copia</a>
+    </div>
+    <div class="box hide" id="boxApp"><b>App</b><p class="muted">Cambia la dirección del servidor (casa o Tailscale).</p><button class="btn" onclick="Android.cambiarServidor()">Cambiar servidor</button></div>
+    <p class="muted">Datos de catálogo de Hot Wheels Wiki y Matchbox Wiki (Fandom, licencia CC BY-SA).</p>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="garaje" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10l9-6 9 6v10H3z"/><path d="M7 20v-6h10v6"/></svg>Garaje</button>
+  <button data-tab="wishlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-8-5-8-11a4.5 4.5 0 018-3 4.5 4.5 0 018 3c0 6-8 11-8 11z"/></svg>Wishlist</button>
+  <button data-tab="escanear" class="scan" aria-label="Escanear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="3.5"/></svg></button>
+  <button data-tab="cartera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/></svg>Cartera</button>
+  <button data-tab="catalogo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Catálogo</button>
+  <button data-tab="mas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>Más</button>
+</nav>
+
+<!-- menú Más -->
+<div class="modal" id="mMas"><div class="sheet">
+  <h3>Más</h3>
+  <div class="list">
+    <div class="it" data-go="venta"><div class="t"><div><b>Repetidos y venta</b></div><div class="muted">Duplicados y piezas marcadas para vender</div></div></div>
+    <div class="it" data-go="ajustes"><div class="t"><div><b>Ajustes</b></div><div class="muted">IA, catálogo y copia de seguridad</div></div></div>
+  </div>
+</div></div>
+
+<!-- editor de pieza -->
+<div class="modal" id="mEdit"><div class="sheet">
+  <h3 id="eTitulo">Pieza</h3>
+  <div class="photo" id="eFoto">Añadir foto</div>
+  <input type="file" accept="image/*" capture="environment" id="eInput" class="hide">
+  <div class="seg" id="eEstado" style="margin-top:10px">
+    <button data-e="garaje">En el garaje</button><button data-e="wishlist">Wishlist</button>
+  </div>
+  <label>Nombre del modelo</label><input id="eNombre">
+  <div class="two">
+    <div><label>Marca</label><input id="eMarca" list="dlMarcas"></div>
+    <div><label>Año</label><input id="eAnio" type="number"></div>
+  </div>
+  <div class="two">
+    <div><label>Serie</label><input id="eSerie"></div>
+    <div><label>Color</label><input id="eColor"></div>
+  </div>
+  <div class="two">
+    <div><label>Formato</label><select id="eFormato"><option value="blister">En blister</option><option value="suelto">Suelto</option><option value="caja">En caja</option></select></div>
+    <div><label>Cantidad</label><input id="eCant" type="number" min="1"></div>
+  </div>
+  <label>Etiquetas (TH, STH, RLC, Premium…)</label><input id="eTags">
+  <div class="two">
+    <div><label>Precio pagado</label><input id="ePagado" inputmode="decimal"></div>
+    <div><label>Valor estimado</label><input id="eValor" inputmode="decimal"></div>
+  </div>
+  <div class="two">
+    <div><label>Tasar a diario</label><select id="eTasar"><option value="1">Sí (mercado)</option><option value="0">No (mi valor)</option></select></div>
+    <div><label>Búsqueda para tasar</label><input id="eBusq" placeholder="Automática"></div>
+  </div>
+  <div class="row" style="margin-top:8px"><button class="btn sm" id="eProbar">Probar tasación</button><span class="muted" id="eMercado"></span></div>
+  <div id="eProbarRes"></div>
+  <div class="two" id="eVentaRow">
+    <div><label>¿En venta?</label><select id="eVenta"><option value="0">No</option><option value="1">Sí</option></select></div>
+    <div><label>Precio de venta</label><input id="ePVenta" inputmode="decimal"></div>
+  </div>
+  <label>Notas</label><textarea id="eNotas" rows="2"></textarea>
+  <div class="row" style="margin-top:14px">
+    <button class="btn p" id="eGuardar" style="flex:1">Guardar</button>
+    <button class="btn" id="eCerrar">Cancelar</button>
+    <button class="btn bad" id="eBorrar">Borrar</button>
+  </div>
+  <div id="eVentaTools" class="hide" style="margin-top:12px">
+    <button class="btn" id="eCopiarAnuncio" style="width:100%">Copiar texto de anuncio</button>
+  </div>
+</div></div>
+<datalist id="dlMarcas"><option>Hot Wheels</option><option>Matchbox</option><option>Majorette</option><option>Mini GT</option><option>Tarmac Works</option><option>Kaido House</option><option>Pop Race</option><option>BBR</option><option>Bburago</option><option>Tomica</option><option>Inno64</option></datalist>
+
+<!-- detalle de una posición -->
+<div class="modal" id="mPos"><div class="sheet">
+  <h3 id="dNombre"></h3>
+  <div class="muted" id="dSub"></div>
+  <div class="pf-val" id="dVal" style="font-size:28px;margin-top:6px"></div>
+  <div class="pf-cambio" id="dCambio"></div>
+  <div class="pf-chart" id="dChart" style="height:170px"></div>
+  <div class="box" id="dMercado"></div>
+  <div class="row"><button class="btn p" id="dTasar" style="flex:1">Tasar ahora</button><button class="btn" id="dEditar" style="flex:1">Editar</button><button class="btn" id="dCerrar">Cerrar</button></div>
+</div></div>
+
+<!-- compartir wishlist -->
+<div class="modal" id="mShare"><div class="sheet">
+  <h3>Compartir wishlist</h3>
+  <canvas id="shareCanvas" style="width:100%;border-radius:12px;background:#fff"></canvas>
+  <div class="row" style="margin-top:12px">
+    <button class="btn p" id="sImg" style="flex:1">Compartir imagen</button>
+    <button class="btn" id="sTxt" style="flex:1">Compartir texto</button>
+    <button class="btn" id="sCerrar">Cerrar</button>
+  </div>
+</div></div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let TAB='garaje', VISTA=localGet('vista')||'grid', TAG='', MONEDA='€', EDIT=null, EDIT_FOTO=undefined, catOff=0;
+function localGet(k){try{return localStorage.getItem('g64_'+k)}catch(e){return null}}
+function localSet(k,v){try{localStorage.setItem('g64_'+k,v)}catch(e){}}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>v==null||v===''?'':(Math.round(v*100)/100).toLocaleString('es-ES',{maximumFractionDigits:2})+' '+MONEDA;
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2600)}
+async function api(url,opt={}){
+  const o={headers:{'Content-Type':'application/json'},...opt};
+  if(o.body&&typeof o.body!=='string')o.body=JSON.stringify(o.body);
+  const r=await fetch(url,o); const j=await r.json().catch(()=>({error:'Respuesta no válida'}));
+  if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status)); return j;
+}
+function imgDe(p){ if(p.foto)return '/fotos/'+p.foto; return p.cat_imagen||p.imagen||''; }
+const carIcon='<svg width="48" height="30" viewBox="0 0 64 40"><path d="M4 26c2-8 8-12 16-13l6-6h12l7 7c4 1 6 4 6 8v4H4z" fill="currentColor"/><circle cx="16" cy="30" r="6" fill="#0d0f12" stroke="currentColor" stroke-width="3"/><circle cx="44" cy="30" r="6" fill="#0d0f12" stroke="currentColor" stroke-width="3"/></svg>';
+
+/* redimensiona la foto en el móvil antes de subirla */
+function leerFoto(file,max=1280){return new Promise((ok,ko)=>{
+  const fr=new FileReader(); fr.onerror=ko;
+  fr.onload=()=>{const im=new Image(); im.onerror=ko; im.onload=()=>{
+    const k=Math.min(1,max/Math.max(im.width,im.height)); const c=document.createElement('canvas');
+    c.width=Math.round(im.width*k); c.height=Math.round(im.height*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height); ok(c.toDataURL('image/jpeg',.82));
+  }; im.src=fr.result;}; fr.readAsDataURL(file);
+});}
+
+/* ---------- navegación ---------- */
+const TITULOS={garaje:'Garaje',wishlist:'Wishlist',venta:'Repetidos y venta',catalogo:'Catálogo',escanear:'Escanear',stats:'Estadísticas',cartera:'Cartera',ajustes:'Ajustes'};
+function ir(tab){
+  if(tab==='mas'){$('#mMas').classList.add('on');return}
+  TAB=tab; $('#mMas').classList.remove('on');
+  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['venta','stats','ajustes'].includes(tab)&&b.dataset.tab==='mas')));
+  $('#title').textContent=TITULOS[tab];
+  $$('main>section').forEach(s=>s.classList.add('hide'));
+  if(['garaje','wishlist','venta'].includes(tab)){$('#v-piezas').classList.remove('hide');cargarFacetas();cargarPiezas()}
+  else $('#v-'+tab).classList.remove('hide');
+  if(tab==='catalogo')cargarCatalogo(true);
+  if(tab==='cartera'){cargarCartera();cargarStats();pollTasar()}
+  if(tab==='ajustes')cargarAjustes();
+  $('#bShare').classList.toggle('hide',tab!=='wishlist');
+  $('#bNueva').classList.toggle('hide',tab==='venta');
+  window.scrollTo(0,0);
+}
+$$('nav button').forEach(b=>b.onclick=()=>ir(b.dataset.tab));
+$$('#mMas .it').forEach(i=>i.onclick=()=>ir(i.dataset.go));
+$$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('on')}));
+
+/* ---------- colección ---------- */
+$$('#segVista button').forEach(b=>{b.classList.toggle('on',b.dataset.v===VISTA);b.onclick=()=>{VISTA=b.dataset.v;localSet('vista',VISTA);$$('#segVista button').forEach(x=>x.classList.toggle('on',x===b));cargarPiezas()}});
+$$('#ftags .chip').forEach(c=>{c.classList.toggle('on',c.dataset.t===TAG);c.onclick=()=>{TAG=c.dataset.t;$$('#ftags .chip').forEach(x=>x.classList.toggle('on',x===c));cargarPiezas()}});
+let deb; $('#fq').oninput=()=>{clearTimeout(deb);deb=setTimeout(cargarPiezas,250)};
+['#fmarca','#fanio','#fserie','#forden'].forEach(s=>$(s).onchange=cargarPiezas);
+
+function rellenar(sel,vals,label){const v=$(sel).value;$(sel).innerHTML=`<option value="">${label}</option>`+vals.map(x=>`<option>${esc(x)}</option>`).join('');$(sel).value=vals.map(String).includes(v)?v:''}
+async function cargarFacetas(){
+  try{const f=await api('/api/piezas/facetas?estado='+(TAB==='wishlist'?'wishlist':'garaje'));
+    rellenar('#fmarca',f.marca,'Todas las marcas');rellenar('#fanio',f.anio,'Todos los años');rellenar('#fserie',f.serie,'Todas las series');}catch(e){}
+}
+let PIEZAS=[];
+async function cargarPiezas(){
+  const p=new URLSearchParams({estado:TAB==='wishlist'?'wishlist':'garaje',q:$('#fq').value,marca:$('#fmarca').value,anio:$('#fanio').value,serie:$('#fserie').value,orden:$('#forden').value,etiqueta:TAG});
+  if(TAB==='venta')p.set('venta','1');
+  try{PIEZAS=await api('/api/piezas?'+p)}catch(e){toast(e.message);return}
+  const tot=PIEZAS.reduce((a,x)=>a+(x.cantidad||1),0);
+  $('#cuenta').textContent=TAB==='venta'?`${PIEZAS.length} modelos con repetidos o en venta`:`${PIEZAS.length} modelos · ${tot} piezas`;
+  const cont=$('#piezas');
+  if(!PIEZAS.length){cont.innerHTML=`<div class="empty">${TAB==='wishlist'?'Tu wishlist está vacía.<br>Añade coches desde el catálogo o el escáner.':TAB==='venta'?'No tienes repetidos ni piezas en venta.':'Aún no hay nada aquí.<br>Escanea un coche o búscalo en el catálogo.'}</div>`;return}
+  if(VISTA==='list'){
+    cont.className='list box';cont.style.padding='0';
+    cont.innerHTML=PIEZAS.map(x=>`<div class="it" data-id="${x.id}"><div class="th" style="background-image:url('${esc(imgDe(x))}')"></div>
+      <div class="t"><div><b>${esc(x.nombre)}</b></div><div class="muted">${esc([x.marca,x.anio,x.serie].filter(Boolean).join(' · '))}</div></div>
+      <div style="text-align:right">${x.cantidad>1?`<b>×${x.cantidad}</b><br>`:''}<span class="muted">${money(TAB==='venta'?x.precio_venta:(x.valor_actual||null))}</span></div></div>`).join('');
+  }else{
+    cont.className='grid';cont.style.padding='';
+    cont.innerHTML=PIEZAS.map(x=>{const im=imgDe(x);return `<div class="card" data-id="${x.id}">
+      <div class="img" style="${im?`background-image:url('${esc(im)}')`:''}">${im?'':carIcon}</div>
+      ${x.cantidad>1?`<span class="badge">×${x.cantidad}</span>`:''}
+      ${x.en_venta?'<span class="badge r x">En venta</span>':x.etiquetas?`<span class="badge r">${esc(x.etiquetas.split(',')[0])}</span>`:''}
+      <div class="b"><div class="n">${esc(x.nombre)}</div><div class="m">${esc([x.marca,x.anio,x.serie].filter(Boolean).join(' · '))}</div>
+      ${(TAB==='venta'?x.precio_venta:(x.valor_actual||null))!=null?`<div class="m" style="color:var(--acc2)">${money(TAB==='venta'?x.precio_venta:(x.valor_actual||null))}</div>`:''}</div>
+      ${TAB==='wishlist'?`<div class="acts"><button class="btn p" data-got="${x.id}">¡Lo tengo!</button></div>`:''}</div>`}).join('');
+  }
+  cont.querySelectorAll('[data-id]').forEach(el=>el.onclick=e=>{if(e.target.dataset.got)return;abrirEditor(PIEZAS.find(x=>x.id==el.dataset.id))});
+  cont.querySelectorAll('[data-got]').forEach(b=>b.onclick=async()=>{try{await api('/api/piezas/'+b.dataset.got,{method:'PUT',body:{estado:'garaje'}});toast('Movido al garaje');cargarPiezas()}catch(e){toast(e.message)}});
+}
+
+/* ---------- editor ---------- */
+function abrirEditor(p,pre={}){
+  EDIT=p||null; EDIT_FOTO=undefined;
+  const d=p||{estado:TAB==='wishlist'?'wishlist':'garaje',cantidad:1,formato:'blister',...pre};
+  $('#eTitulo').textContent=p?'Editar pieza':'Nueva pieza';
+  $('#eNombre').value=d.nombre||'';$('#eMarca').value=d.marca||'';$('#eAnio').value=d.anio||'';
+  $('#eSerie').value=d.serie||'';$('#eColor').value=d.color||'';$('#eFormato').value=d.formato||'blister';
+  $('#eCant').value=d.cantidad||1;$('#eTags').value=Array.isArray(d.etiquetas)?d.etiquetas.join(', '):(d.etiquetas||'');
+  $('#ePagado').value=d.precio_pagado??'';$('#eValor').value=d.valor_estimado??'';
+  $('#eVenta').value=d.en_venta?'1':'0';$('#eTasar').value=(d.tasar===0||d.tasar==='0')?'0':'1';$('#eBusq').value=d.busqueda||'';$('#eProbarRes').innerHTML='';$('#eMercado').textContent=d.valor_mercado!=null?`Mercado: ${money(d.valor_mercado)}`:'';$('#ePVenta').value=d.precio_venta??'';$('#eNotas').value=d.notas||'';
+  setEstado(d.estado);
+  const im=d.foto_data||imgDe(d); $('#eFoto').style.backgroundImage=im?`url('${im}')`:'';$('#eFoto').textContent=im?'':'Añadir foto';
+  if(d.foto_data)EDIT_FOTO=d.foto_data;
+  $('#eBorrar').classList.toggle('hide',!p);
+  $('#eVentaTools').classList.toggle('hide',!p||d.estado!=='garaje');
+  $('#mEdit').dataset.cat=d.catalogo_id||'';$('#mEdit').dataset.nuevoCat='';
+  $('#mEdit').classList.add('on');
+}
+function setEstado(e){$$('#eEstado button').forEach(b=>b.classList.toggle('on',b.dataset.e===e));$('#mEdit').dataset.estado=e;$('#eVentaRow').classList.toggle('hide',e!=='garaje')}
+$$('#eEstado button').forEach(b=>b.onclick=()=>setEstado(b.dataset.e));
+$('#eFoto').onclick=()=>$('#eInput').click();
+$('#eInput').onchange=async e=>{const f=e.target.files[0];if(!f)return;EDIT_FOTO=await leerFoto(f);$('#eFoto').style.backgroundImage=`url('${EDIT_FOTO}')`;$('#eFoto').textContent='';e.target.value=''};
+$('#eCerrar').onclick=()=>$('#mEdit').classList.remove('on');
+$('#bNueva').onclick=()=>abrirEditor(null);
+$('#eGuardar').onclick=async()=>{
+  const b={nombre:$('#eNombre').value,marca:$('#eMarca').value,anio:$('#eAnio').value,serie:$('#eSerie').value,color:$('#eColor').value,
+    formato:$('#eFormato').value,cantidad:$('#eCant').value||1,etiquetas:$('#eTags').value,precio_pagado:$('#ePagado').value,
+    valor_estimado:$('#eValor').value,tasar:$('#eTasar').value,busqueda:$('#eBusq').value,en_venta:$('#eVenta').value,precio_venta:$('#ePVenta').value,notas:$('#eNotas').value,estado:$('#mEdit').dataset.estado};
+  if(!b.nombre.trim())return toast('Pon al menos el nombre');
+  try{
+    if(EDIT){if(EDIT_FOTO!==undefined)b.foto_data=EDIT_FOTO;await api('/api/piezas/'+EDIT.id,{method:'PUT',body:b})}
+    else{
+      if($('#mEdit').dataset.nuevoCat==='1'){if(!b.marca.trim())return toast('Para el catálogo hace falta la marca');
+        const c=await api('/api/catalogo',{method:'POST',body:{marca:b.marca,nombre:b.nombre,anio:b.anio,serie:b.serie,color:b.color}});if(c.id)$('#mEdit').dataset.cat=c.id}
+      if($('#mEdit').dataset.cat)b.catalogo_id=$('#mEdit').dataset.cat;if(EDIT_FOTO)b.foto_data=EDIT_FOTO;const r=await api('/api/piezas',{method:'POST',body:b});if(r.sumado)toast('Ya lo tenías: sumado ×1')}
+    $('#mEdit').classList.remove('on');toast('Guardado');
+    if(['garaje','wishlist','venta'].includes(TAB)){cargarFacetas();cargarPiezas()} else if(TAB==='catalogo')cargarCatalogo(true); else if(TAB==='cartera'){cargarCartera();cargarStats()}
+  }catch(e){toast(e.message)}
+};
+$('#eBorrar').onclick=async()=>{if(!EDIT||!confirm('¿Borrar esta pieza?'))return;try{await api('/api/piezas/'+EDIT.id,{method:'DELETE'});$('#mEdit').classList.remove('on');toast('Borrada');cargarPiezas()}catch(e){toast(e.message)}};
+$('#eCopiarAnuncio').onclick=()=>{
+  const n=$('#eNombre').value,m=$('#eMarca').value,a=$('#eAnio').value,s=$('#eSerie').value,f=$('#eFormato').value,t=$('#eTags').value;
+  const titulo=[m,n,a].filter(Boolean).join(' ');
+  const txt=`${titulo}${t?' ('+t+')':''}\n\n${m} ${n}${s?' de la serie '+s:''}${a?' ('+a+')':''}. ${f==='blister'?'Nuevo en blister sin abrir.':f==='caja'?'En su caja original.':'Suelto, en buen estado.'} Escala 1:64.\n\nEnvío bien protegido. Pregunta lo que quieras.`;
+  compartirTexto(txt,'Texto del anuncio copiado');
+};
+
+/* ---------- catálogo ---------- */
+let debc; $('#cq').oninput=()=>{clearTimeout(debc);debc=setTimeout(()=>cargarCatalogo(true),300)};
+$('#cmarca').onchange=()=>{cargarFacetasCat();cargarCatalogo(true)};
+$('#canio').onchange=()=>{cargarFacetasCat();cargarCatalogo(true)};
+$('#cserie').onchange=()=>cargarCatalogo(true);
+$('#bMas').onclick=()=>cargarCatalogo(false);
+$('#bCatNuevo').onclick=()=>{abrirEditor(null,{marca:$('#cmarca').value,anio:$('#canio').value,nombre:$('#cq').value});$('#mEdit').dataset.nuevoCat='1'};
+async function cargarFacetasCat(){
+  try{const f=await api('/api/catalogo/facetas?'+new URLSearchParams({marca:$('#cmarca').value,anio:$('#canio').value}));
+    rellenar('#cmarca',f.marcas,'Todas las marcas');rellenar('#canio',f.anios,'Todos los años');rellenar('#cserie',f.series,'Todas las series');}catch(e){}
+}
+let CAT=[];
+async function cargarCatalogo(reset){
+  if(reset){catOff=0;CAT=[];if(!$('#cmarca').options[1])cargarFacetasCat()}
+  const p=new URLSearchParams({q:$('#cq').value,marca:$('#cmarca').value,anio:$('#canio').value,serie:$('#cserie').value,limit:60,offset:catOff});
+  let r; try{r=await api('/api/catalogo?'+p)}catch(e){toast(e.message);return}
+  CAT=CAT.concat(r); catOff+=r.length;
+  $('#bMas').classList.toggle('hide',r.length<60);
+  $('#ccuenta').textContent=CAT.length?`${CAT.length}${r.length<60?'':'+'} resultados`:'';
+  if(!CAT.length){$('#catalogo').innerHTML=`<div class="empty" style="grid-column:1/-1">Sin resultados.<br>Si el catálogo está vacío, impórtalo en Más → Ajustes.<br>También puedes crear el modelo a mano.</div>`;return}
+  $('#catalogo').innerHTML=CAT.map(tarjetaCat).join('');
+  enganchaCat($('#catalogo'));
+}
+function tarjetaCat(c){return `<div class="card">
+  <div class="img" style="${c.imagen?`background-image:url('${esc(c.imagen)}')`:''}">${c.imagen?'':carIcon}</div>
+  ${c.tengo?`<span class="badge own">Lo tienes${c.tengo>1?' ×'+c.tengo:''}</span>`:''}${c.en_wishlist?'<span class="badge r wish">Wishlist</span>':''}
+  <div class="b"><div class="n">${esc(c.nombre)}</div><div class="m">${esc([c.marca,c.anio,c.col?'#'+c.col:'',c.toy].filter(Boolean).join(' · '))}</div><div class="m">${esc(c.serie||'')}${c.serie_num?' '+esc(c.serie_num):''}</div></div>
+  <div class="acts"><button class="btn p" data-add="${c.id}">+ Garaje</button><button class="btn" data-wish="${c.id}">♡</button></div></div>`}
+function enganchaCat(cont){
+  cont.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const c=buscaCat(b.dataset.add);abrirEditor(null,{...desdeCat(c),estado:'garaje'})});
+  cont.querySelectorAll('[data-wish]').forEach(b=>b.onclick=async()=>{const c=buscaCat(b.dataset.wish);
+    try{await api('/api/piezas',{method:'POST',body:{...desdeCat(c),estado:'wishlist'}});toast('Añadido a la wishlist');c.en_wishlist=true;b.textContent='♥'}catch(e){toast(e.message)}});
+}
+let SCAN_CANDS=[]; const buscaCat=id=>CAT.concat(SCAN_CANDS).find(c=>c.id==id);
+const desdeCat=c=>({catalogo_id:c.id,nombre:c.nombre,marca:c.marca,anio:c.anio,serie:c.serie,color:c.color});
+
+/* ---------- escáner ---------- */
+$('#scanFoto').onclick=()=>$('#scanInput').click();
+$('#scanInput').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value=''; if(!f)return;
+  const data=await leerFoto(f,1024);
+  $('#scanFoto').style.backgroundImage=`url('${data}')`;$('#scanFoto').textContent='';
+  $('#scanRes').innerHTML='<div class="spin"></div><p class="muted" style="text-align:center">Identificando…</p>';
+  try{
+    const r=await api('/api/escanear',{method:'POST',body:{foto_data:data}});
+    const i=r.identificado||{}; SCAN_CANDS=r.candidatos||[];
+    const pre={nombre:i.nombre,marca:i.marca,anio:i.anio,serie:i.serie,color:i.color,formato:i.formato,etiquetas:i.etiquetas,foto_data:data};
+    $('#scanRes').innerHTML=`<div class="box" style="margin-top:12px">
+      <div class="muted">La IA cree que es (${Math.round((i.confianza||0)*100)}% seguro):</div>
+      <div style="font-size:18px;font-weight:800;margin:4px 0">${esc(i.nombre||'¿?')}</div>
+      <div class="muted">${esc([i.marca,i.anio,i.serie,i.color].filter(Boolean).join(' · '))}${(i.etiquetas||[]).length?' · '+esc(i.etiquetas.join(', ')):''}</div>
+      ${(i.alternativas||[]).length?`<div class="muted" style="margin-top:4px">También podría ser: ${esc(i.alternativas.join(', '))}</div>`:''}
+      <div class="row" style="margin-top:10px"><button class="btn p" id="sAdd">Añadir tal cual</button><button class="btn" id="sWish">A la wishlist</button></div></div>
+      <h2>Coincidencias en el catálogo</h2>
+      ${SCAN_CANDS.length?'<div class="grid" id="scanCands">'+SCAN_CANDS.map(c=>tarjetaCat(c)).join('')+'</div>':'<p class="muted">No hay coincidencias. Añádelo tal cual o importa el catálogo en Ajustes.</p>'}`;
+    $('#sAdd').onclick=()=>abrirEditor(null,{...pre,estado:'garaje'});
+    $('#sWish').onclick=()=>abrirEditor(null,{...pre,estado:'wishlist'});
+    if(SCAN_CANDS.length){const g=$('#scanCands');
+      g.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const c=buscaCat(b.dataset.add);abrirEditor(null,{...desdeCat(c),formato:i.formato,etiquetas:i.etiquetas,foto_data:data,estado:'garaje'})});
+      g.querySelectorAll('[data-wish]').forEach(b=>b.onclick=async()=>{const c=buscaCat(b.dataset.wish);try{await api('/api/piezas',{method:'POST',body:{...desdeCat(c),estado:'wishlist'}});toast('Añadido a la wishlist');b.textContent='♥'}catch(e){toast(e.message)}});
+    }
+  }catch(err){$('#scanRes').innerHTML=`<div class="box" style="margin-top:12px;color:var(--bad)">${esc(err.message)}</div>`}
+};
+
+/* ---------- estadísticas ---------- */
+function barras(lista,campo='n',fmt=v=>v){const max=Math.max(1e-9,...lista.map(x=>x[campo]||0));
+  return lista.map(x=>`<div class="bar"><span class="k">${esc(x.k)}</span><i style="width:${(x[campo]||0)/max*100}%"></i><span class="v">${fmt(x[campo]||0)}</span></div>`).join('')||'<p class="muted">Sin datos</p>'}
+async function cargarStats(){
+  $('#stats').innerHTML='<div class="spin"></div>';
+  let s; try{s=await api('/api/stats')}catch(e){toast(e.message);return}
+    $('#stats').innerHTML=`<div class="box"><b>Piezas por marca</b>${barras(s.por_marca)}</div>
+    <div class="box"><b>Valor por marca</b>${barras(s.por_marca,'valor',money)}</div>
+    <div class="box"><b>Por año</b>${barras(s.por_anio)}</div>
+    <div class="box"><b>Series con más piezas</b>${barras(s.por_serie)}</div>
+    <div class="box"><b>Altas por mes</b>${barras(s.por_mes)}</div>
+    <div class="box"><b>Las más valiosas</b>${s.top_valor.map(x=>`<div class="bar" style="grid-template-columns:1fr auto"><span class="k" style="color:var(--txt)">${esc(x.nombre)} <span class="muted">${esc([x.marca,x.anio].filter(Boolean).join(' · '))}</span></span><span class="v">${money(x.valor)}</span></div>`).join('')||'<p class="muted">Pon precio o valor a tus piezas para verlas aquí.</p>'}</div>`;
+}
+
+/* ---------- cartera ---------- */
+const PF={rango:localGet('rango')||'1M',marcas:new Set(),orden:'valor',data:null};
+const fmtPct=v=>v==null||!isFinite(v)?'—':(v>0?'+':v<0?'−':'')+Math.abs(v*100).toLocaleString('es-ES',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
+const smoney=v=>(v>0?'+':v<0?'−':'')+money(Math.abs(v||0));
+const tono=v=>v==null||Math.abs(v)<1e-9?'flat':v>0?'up':'down';
+const fFecha=f=>{const [y,m,d]=f.split('-');return new Date(+y,m-1,+d).toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})};
+const fCorta=f=>{const [y,m,d]=f.split('-');return new Date(+y,m-1,+d).toLocaleDateString('es-ES',{day:'numeric',month:'short'})};
+
+/* gráfico de línea con área; pts=[{f,v,c?}] */
+function grafico(el,pts,opt={}){
+  const W=Math.max(260,el.clientWidth||360),H=el.clientHeight||200,P={t:14,r:12,b:22,l:12};
+  if(pts.length<2){el.innerHTML=`<div class="empty" style="padding:60px 10px">${opt.vacio||'El gráfico se irá llenando día a día:<br>cada día queda guardado el valor de tu colección.'}</div>`;return}
+  const vs=pts.map(p=>p.v);
+  let mn=Math.min(...vs),mx=Math.max(...vs);if(mx-mn<1e-6){mx+=1;mn-=1}const pd=(mx-mn)*.1;mn-=pd;mx+=pd;
+  const n=pts.length,X=i=>P.l+i*(W-P.l-P.r)/(n-1),Y=v=>P.t+(mx-v)*(H-P.t-P.b)/(mx-mn);
+  const col=pts[n-1].v>=pts[0].v?'#3ecf8e':'#ff5d5d',id='g'+Math.random().toString(36).slice(2);
+  const lin=pts.map((p,i)=>`${i?'L':'M'}${X(i).toFixed(1)},${Y(p.v).toFixed(1)}`).join('');
+  let cos='',abierto=false;
+  if(opt.coste)pts.forEach((p,i)=>{if(p.c==null){abierto=false;return}cos+=`${abierto?'L':'M'}${X(i).toFixed(1)},${Y(p.c).toFixed(1)}`;abierto=true});
+  const base=Y(pts[0].v);
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <defs><clipPath id="k${id}"><rect x="0" y="0" width="${W}" height="${H-P.b}"/></clipPath><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".32"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <line x1="${P.l}" x2="${W-P.r}" y1="${base}" y2="${base}" stroke="#5b6270" stroke-dasharray="2 4" stroke-width="1"/>
+    ${cos?`<path clip-path="url(#k${id})" d="${cos}" fill="none" stroke="#9aa1ad" stroke-width="1.4" stroke-dasharray="5 4" opacity=".8"/>`:''}
+    <path d="${lin}L${X(n-1)},${H-P.b}L${X(0)},${H-P.b}Z" fill="url(#${id})"/>
+    <path d="${lin}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="${P.l}" y="${H-6}">${fCorta(pts[0].f)}</text>${cos?`<text x="${W/2}" y="${H-6}" text-anchor="middle">- - - invertido</text>`:''}<text x="${W-P.r}" y="${H-6}" text-anchor="end">${fCorta(pts[n-1].f)}</text>
+    <g class="cur" style="display:none"><line y1="${P.t-6}" y2="${H-P.b}" stroke="#eef0f3" stroke-width="1" opacity=".5"/><circle r="5" fill="${col}" stroke="#14161a" stroke-width="2"/></g>
+    <rect x="0" y="0" width="${W}" height="${H}" fill="transparent"/></svg>`;
+  const svg=el.querySelector('svg'),cur=svg.querySelector('.cur');
+  const mover=e=>{const r=svg.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width;
+    const i=Math.max(0,Math.min(n-1,Math.round((x-P.l)/(W-P.l-P.r)*(n-1))));
+    cur.style.display='';cur.querySelector('line').setAttribute('x1',X(i));cur.querySelector('line').setAttribute('x2',X(i));
+    cur.querySelector('circle').setAttribute('cx',X(i));cur.querySelector('circle').setAttribute('cy',Y(pts[i].v));opt.onHover&&opt.onHover(pts[i],i)};
+  const salir=()=>{cur.style.display='none';opt.onHover&&opt.onHover(null)};
+  svg.addEventListener('pointerdown',mover);svg.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons)mover(e)});
+  svg.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')salir()});svg.addEventListener('pointerleave',salir);svg.addEventListener('pointercancel',salir);
+}
+function spark(vals){
+  if(!vals||vals.length<2)return '<svg width="52" height="26"></svg>';
+  const mn=Math.min(...vals),mx=Math.max(...vals),r=mx-mn||1,col=vals.at(-1)>=vals[0]?'#3ecf8e':'#ff5d5d';
+  return `<svg width="52" height="26" viewBox="0 0 64 26" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round" points="${vals.map((v,i)=>`${(i*62/(vals.length-1)+1).toFixed(1)},${(24-(v-mn)/r*22).toFixed(1)}`).join(' ')}"/></svg>`;
+}
+const NOMBRE_RANGO={'7D':'7 días','1M':'el último mes','3M':'3 meses','1A':'el último año','TODO':'todo el periodo'};
+$$('#pfRango button').forEach(b=>{b.classList.toggle('on',b.dataset.r===PF.rango);b.onclick=()=>{PF.rango=b.dataset.r;localSet('rango',PF.rango);$$('#pfRango button').forEach(x=>x.classList.toggle('on',x===b));cargarCartera()}});
+$$('#pfOrden button').forEach(b=>b.onclick=()=>{PF.orden=b.dataset.o;$$('#pfOrden button').forEach(x=>x.classList.toggle('on',x===b));pintarPosiciones()});
+async function cargarCartera(){
+  const p=new URLSearchParams({rango:PF.rango,marcas:[...PF.marcas].join('|')});
+  try{PF.data=await api('/api/cartera?'+p)}catch(e){toast(e.message);return}
+  pintarCartera();
+}
+function cabecera(pt){
+  const d=PF.data,r=d.resumen,filtro=PF.marcas.size?[...PF.marcas].join(', '):'';
+  if(pt){$('#pfEtiq').textContent=fFecha(pt.f);$('#pfVal').textContent=money(pt.v);
+    const dv=pt.v-d.serie[0].valor;$('#pfCambio').innerHTML=`<span class="${tono(dv)}">${smoney(dv)} desde ${fCorta(d.serie[0].fecha)}</span>`;return}
+  $('#pfEtiq').textContent='Valor de la colección'+(filtro?' · '+filtro:'');
+  $('#pfVal').textContent=money(r.valor);
+  $('#pfCambio').innerHTML=(r.cambio_dia_pct!=null?`<span class="${tono(r.cambio_dia)}">${smoney(r.cambio_dia)} (${fmtPct(r.cambio_dia_pct)}) hoy</span> · `:'')+
+    `<span class="${tono(r.cambio_rango)}">${smoney(r.cambio_rango)} (${fmtPct(r.cambio_rango_pct)}) en ${NOMBRE_RANGO[d.rango]||d.rango}</span>`;
+}
+function pintarCartera(){
+  const d=PF.data,r=d.resumen;
+  cabecera(null);
+  grafico($('#pfChart'),d.serie.map(s=>({f:s.fecha,v:s.valor,c:s.coste})),{coste:true,onHover:cabecera});
+  // marcas: chips multiselección
+  const ms=[...new Set([...d.marcas,...PF.marcas])];
+  $('#pfMarcas').innerHTML=`<button class="chip ${PF.marcas.size?'':'on'}" data-m="">Todas</button>`+ms.map(m=>`<button class="chip ${PF.marcas.has(m)?'on':''}" data-m="${esc(m)}">${esc(m)}</button>`).join('');
+  $$('#pfMarcas .chip').forEach(c=>c.onclick=()=>{const m=c.dataset.m;if(!m)PF.marcas.clear();else PF.marcas.has(m)?PF.marcas.delete(m):PF.marcas.add(m);cargarCartera()});
+  $('#pfKpis').innerHTML=`
+    <div class="kpi"><b class="s">${money(r.coste)}</b><span>invertido (con precio)</span></div>
+    <div class="kpi"><b class="s ${tono(r.ganancia)}">${smoney(r.ganancia)}</b><span>ganancia total ${r.ganancia_pct!=null?'('+fmtPct(r.ganancia_pct)+')':''}</span></div>
+    <div class="kpi"><b class="s">${r.piezas}</b><span>piezas</span></div>
+    <div class="kpi"><b class="s">${d.posiciones.length}</b><span>modelos</span></div>`;
+  $('#pfUlt').textContent=d.tasando?'Tasando…':d.ultima_tasacion?'Última tasación: '+fFecha(d.ultima_tasacion):'Aún no se ha tasado';
+  pintarPosiciones();
+}
+function pintarPosiciones(){
+  const d=PF.data;if(!d)return;
+  const ps=[...d.posiciones],k=x=>x.cambio_rango_pct??0;
+  if(PF.orden==='sube')ps.sort((a,b)=>k(b)-k(a));else if(PF.orden==='baja')ps.sort((a,b)=>k(a)-k(b));else ps.sort((a,b)=>b.valor_total-a.valor_total);
+  if(!ps.length){$('#pfPos').innerHTML='<div class="empty">No hay piezas en el garaje'+(PF.marcas.size?' de esas marcas':'')+'.</div>';return}
+  $('#pfPos').innerHTML=ps.map(p=>`<div class="pos" data-id="${p.pieza_id}">
+    <div class="th" style="${p.imagen?`background-image:url('${esc(p.imagen)}')`:''}"></div>
+    <div class="t"><b>${esc(p.nombre)}</b><div class="muted">${esc(p.marca)}${p.cantidad>1?` · ×${p.cantidad} · ${money(p.valor_unit)}/ud`:''}</div></div>
+    ${spark(p.spark)}
+    <div class="r"><b>${money(p.valor_total)}</b><span class="pct ${tono(p.cambio_rango_pct)}">${fmtPct(p.cambio_rango_pct)}</span></div></div>`).join('');
+  $$('#pfPos .pos').forEach(el=>el.onclick=()=>abrirPosicion(+el.dataset.id));
+}
+let POS_ID=null;
+async function abrirPosicion(id){
+  POS_ID=id;const p=PF.data.posiciones.find(x=>x.pieza_id===id);
+  $('#dNombre').textContent=p.nombre;$('#dSub').textContent=[p.marca,p.serie,p.cantidad>1?'×'+p.cantidad:''].filter(Boolean).join(' · ');
+  const ver=pt=>{$('#dVal').textContent=money(pt?pt.v:p.valor_unit)+' /ud';
+    $('#dCambio').innerHTML=pt?`<span class="muted">${fFecha(pt.f)}</span>`:(p.coste_unit!=null?`<span class="${tono(p.valor_unit-p.coste_unit)}">${smoney(p.valor_unit-p.coste_unit)} frente a lo que pagaste (${money(p.coste_unit)})</span>`:'')};
+  ver(null);$('#dChart').innerHTML='<div class="spin"></div>';$('#dMercado').innerHTML='';$('#mPos').classList.add('on');
+  let h;try{h=await api(`/api/piezas/${id}/historial`)}catch(e){toast(e.message);return}
+  grafico($('#dChart'),h.serie.map(s=>({f:s.fecha,v:s.valor})),{onHover:ver,vacio:'Aún no hay historial de esta pieza.'});
+  const c=h.cotizaciones[0];
+  $('#dMercado').innerHTML=c?`<b>Mercado (${fFecha(c.fecha)})</b><div class="muted" style="margin-top:4px">Mediana ${money(c.mediana)} · ${c.muestras} anuncios · de ${money(c.minimo)} a ${money(c.maximo)}<br>${esc(Object.entries(JSON.parse(c.fuentes||'{}')).map(([k,v])=>k+' '+v).join(' · '))}<br>Búsqueda: “${esc(c.consulta)}”</div>`
+    :'<span class="muted">Sin tasaciones todavía. Su valor sale de tu valor estimado o de lo que pagaste.</span>';
+}
+$('#dCerrar').onclick=()=>$('#mPos').classList.remove('on');
+$('#dEditar').onclick=async()=>{try{const p=await api('/api/piezas/'+POS_ID);$('#mPos').classList.remove('on');abrirEditor(p)}catch(e){toast(e.message)}};
+$('#dTasar').onclick=async()=>{try{await api('/api/tasar',{method:'POST',body:{pieza_id:POS_ID}});$('#mPos').classList.remove('on');toast('Tasando…');pollTasar(true)}catch(e){toast(e.message)}};
+$('#bTasar').onclick=async()=>{try{await api('/api/tasar',{method:'POST',body:{}});toast('Tasación iniciada');pollTasar(true)}catch(e){toast(e.message)}};
+let tasandoAntes=false;
+async function pollTasar(forzar){
+  let t;try{t=await api('/api/tasar')}catch(e){return}
+  const log=$('#tLog');
+  if(t.activo||forzar){log.classList.remove('hide');}
+  if(t.log&&t.log.length&&!log.classList.contains('hide')){log.textContent=t.log.join('\n');log.scrollTop=1e9}
+  $('#bTasar').disabled=t.activo;$('#bTasar').textContent=t.activo?`Tasando ${t.hechas}/${t.total}…`:'Tasar ahora';
+  if(t.activo||forzar){tasandoAntes=true;if(TAB==='cartera')setTimeout(()=>pollTasar(false),2000)}
+  else if(tasandoAntes){tasandoAntes=false;cargarCartera()}
+}
+/* probar tasación desde el editor */
+$('#eProbar').onclick=async()=>{
+  const b={nombre:$('#eNombre').value,marca:$('#eMarca').value,etiquetas:$('#eTags').value,busqueda:$('#eBusq').value};
+  $('#eProbarRes').innerHTML='<div class="spin" style="width:24px;height:24px;margin:10px auto"></div>';
+  try{const r=await api('/api/tasar/probar',{method:'POST',body:b}),s=r.resumen;
+    $('#eProbarRes').innerHTML=`<div class="box" style="margin-top:8px">
+      <div class="muted">Búsqueda: “${esc(r.consulta)}” · ${esc(Object.entries(r.por_fuente).map(([k,v])=>k+' '+v).join(' · '))}</div>
+      ${s?`<div style="font-size:18px;font-weight:800;margin:4px 0">${money(s.mediana)} <span class="muted" style="font-weight:500;font-size:13px">mediana de ${s.muestras} · ${money(s.minimo)}–${money(s.maximo)}</span></div>`:'<div style="margin:4px 0">Sin anuncios suficientes. Prueba con otra búsqueda.</div>'}
+      ${r.errores.length?`<div style="color:var(--warn);font-size:12px">${esc(r.errores.join(' · '))}</div>`:''}
+      <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente}</span></div>`).join('')}</div></div>`;
+  }catch(e){$('#eProbarRes').innerHTML=`<div class="muted" style="color:var(--bad);margin-top:6px">${esc(e.message)}</div>`}
+};
+
+/* ---------- ajustes e importación ---------- */
+async function cargarAjustes(){
+  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');
+    $('#iMarca').innerHTML='<option value="">Todas las fuentes</option>'+(a.fuentes||[]).map(f=>`<option>${esc(f.marca)}</option>`).join('');}catch(e){toast(e.message)}
+  pollImport();
+}
+$('#bGuardar2').onclick=()=>$('#bGuardar').click();
+$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
+$('#bImportar').onclick=async()=>{try{await api('/api/importar',{method:'POST',body:{marca:$('#iMarca').value,anio:$('#iAnio').value}});toast('Importación iniciada');setTimeout(pollImport,800)}catch(e){toast(e.message)}};
+async function pollImport(){
+  let s; try{s=await api('/api/importar')}catch(e){return}
+  if(s.log&&s.log.length){$('#iLog').classList.remove('hide');$('#iLog').textContent=s.log.join('\n');$('#iLog').scrollTop=1e9}
+  $('#bImportar').disabled=s.activo;$('#bImportar').textContent=s.activo?'Importando…':'Importar / actualizar';
+  if(s.activo&&TAB==='ajustes')setTimeout(pollImport,2000);
+}
+
+/* ---------- compartir wishlist ---------- */
+function compartirTexto(txt,ok){
+  if(window.Android&&Android.shareText){Android.shareText(txt);return}
+  if(navigator.share){navigator.share({text:txt}).catch(()=>{});return}
+  navigator.clipboard?.writeText(txt).then(()=>toast(ok||'Copiado al portapapeles'),()=>prompt('Copia el texto:',txt));
+}
+function textoWishlist(){return '🏁 Mi wishlist de coches 1:64\n\n'+PIEZAS.map(x=>'• '+[x.marca,x.nombre].filter(Boolean).join(' ')+(x.anio?` (${x.anio})`:'')+(x.serie?` – ${x.serie}`:'')).join('\n')}
+$('#bShare').onclick=()=>{
+  if(!PIEZAS.length)return toast('La wishlist está vacía');
+  const c=$('#shareCanvas'),W=1080,fila=64,top=210,H=top+PIEZAS.length*fila+90; c.width=W;c.height=H;
+  const x=c.getContext('2d');
+  x.fillStyle='#14161a';x.fillRect(0,0,W,H);x.fillStyle='#ff7a1a';x.fillRect(0,0,W,14);
+  x.fillStyle='#fff';x.font='800 58px system-ui,sans-serif';x.fillText('Mi wishlist',60,110);
+  x.fillStyle='#9aa1ad';x.font='500 30px system-ui,sans-serif';x.fillText(`${PIEZAS.length} coches que me faltan · escala 1:64`,60,160);
+  PIEZAS.forEach((p,i)=>{const y=top+i*fila;
+    if(i%2===0){x.fillStyle='#1d2026';x.fillRect(40,y-4,W-80,fila)}
+    x.fillStyle='#ff7a1a';x.font='800 30px system-ui,sans-serif';x.fillText(String(i+1).padStart(2,'0'),60,y+40);
+    x.fillStyle='#eef0f3';x.font='700 32px system-ui,sans-serif';let t=p.nombre;while(x.measureText(t).width>560&&t.length>4)t=t.slice(0,-2);if(t!==p.nombre)t+='…';x.fillText(t,130,y+40);
+    x.fillStyle='#9aa1ad';x.font='500 26px system-ui,sans-serif';let m=[p.marca,p.anio,p.serie].filter(Boolean).join(' · ');while(x.measureText(m).width>310&&m.length>4)m=m.slice(0,-2);x.textAlign='right';x.fillText(m,W-60,y+40);x.textAlign='left';});
+  x.fillStyle='#5b6270';x.font='500 24px system-ui,sans-serif';x.fillText('Hecho con Garaje64',60,H-40);
+  $('#mShare').classList.add('on');
+};
+$('#sCerrar').onclick=()=>$('#mShare').classList.remove('on');
+$('#sTxt').onclick=()=>compartirTexto(textoWishlist());
+$('#sImg').onclick=async()=>{
+  const c=$('#shareCanvas'),data=c.toDataURL('image/png');
+  if(window.Android&&Android.shareImage){Android.shareImage(data);return}
+  try{const blob=await (await fetch(data)).blob();const f=new File([blob],'wishlist.png',{type:'image/png'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){}
+  const a=document.createElement('a');a.href=data;a.download='wishlist.png';a.click();
+};
+
+/* ---------- inicio ---------- */
+api('/api/estado').then(s=>{MONEDA=s.moneda||'€';$('#ver').textContent='v'+s.version;if(!s.gemini)$('#scanFoto').insertAdjacentHTML('afterend','<p class="muted" style="color:var(--warn)">Falta la API key de Gemini: ponla en Más → Ajustes.</p>')}).catch(()=>toast('No hay conexión con el servidor'));
+if(window.Android&&Android.cambiarServidor)$('#boxApp').classList.remove('hide');
+ir('garaje');
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono propio: coche estilizado sobre fondo naranja -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1A0D00"
+        android:pathData="M28,62c1.5,-7 6.5,-10.5 13,-11.5l5,-5h14l6,6c3.5,1 5.5,3.5 5.5,7v4H28z" />
+    <path android:fillColor="#14161A" android:strokeColor="#FFB066" android:strokeWidth="3"
+        android:pathData="M37,64m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+    <path android:fillColor="#14161A" android:strokeColor="#FFB066" android:strokeWidth="3"
+        android:pathData="M64,64m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+</vector>

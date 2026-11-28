@@ -1,0 +1,153 @@
+package es.svaronam.garaje64
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.*
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var web: WebView
+    private var callbackFotos: ValueCallback<Array<Uri>>? = null
+    private var uriCamara: Uri? = null
+    private val prefs by lazy { getSharedPreferences("garaje64", MODE_PRIVATE) }
+
+    private val selectorFoto = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = callbackFotos ?: return@registerForActivityResult
+        callbackFotos = null
+        if (res.resultCode != RESULT_OK) { cb.onReceiveValue(null); return@registerForActivityResult }
+        val datos = res.data?.data
+        val uri = datos ?: uriCamara
+        cb.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+    }
+
+    private val permisoCamara = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        abrirSelector()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(0xFF14161A.toInt())
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.mediaPlaybackRequiresUserGesture = true
+            addJavascriptInterface(Puente(), "Android")
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) {
+                    if (req.isForMainFrame) mostrarError(err.description?.toString() ?: "sin conexión")
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                    callbackFotos?.onReceiveValue(null)
+                    callbackFotos = cb
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                        permisoCamara.launch(Manifest.permission.CAMERA)
+                    } else abrirSelector()
+                    return true
+                }
+            }
+            setOnLongClickListener { false }
+        }
+        setContentView(web)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // primero cierra el panel abierto en la web; si no hay ninguno, sale
+                web.evaluateJavascript(
+                    "(function(){var m=document.querySelector('.modal.on');if(m){m.classList.remove('on');return 1}return 0})()"
+                ) { r -> if (r != "1") finish() }
+            }
+        })
+
+        val url = prefs.getString("url", null)
+        if (url.isNullOrBlank()) pedirServidor() else web.loadUrl(url)
+    }
+
+    private fun abrirSelector() {
+        val intents = mutableListOf<Intent>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            val f = File(cacheDir, "foto_${System.currentTimeMillis()}.jpg")
+            uriCamara = FileProvider.getUriForFile(this, "$packageName.archivos", f)
+            intents += Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uriCamara)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        } else uriCamara = null
+        val galeria = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        val chooser = Intent.createChooser(galeria, "Foto del coche").putExtra(Intent.EXTRA_INITIAL_INTENTS, intents.toTypedArray())
+        try { selectorFoto.launch(chooser) } catch (e: Exception) { callbackFotos?.onReceiveValue(null); callbackFotos = null }
+    }
+
+    private fun pedirServidor(error: String? = null) {
+        val campo = EditText(this).apply {
+            setText(prefs.getString("url", "http://homelab2:8796"))
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Servidor Garaje64")
+            .setMessage((error?.let { "No se pudo conectar: $it\n\n" } ?: "") +
+                "Dirección del servidor (IP de la Pi en casa o de Tailscale):")
+            .setView(campo)
+            .setCancelable(false)
+            .setPositiveButton("Conectar") { _, _ ->
+                var u = campo.text.toString().trim()
+                if (!u.startsWith("http")) u = "http://$u"
+                prefs.edit().putString("url", u).apply()
+                web.loadUrl(u)
+            }
+            .setNeutralButton("Reintentar") { _, _ -> web.loadUrl(prefs.getString("url", "")!!) }
+            .show()
+    }
+
+    private fun mostrarError(msg: String) {
+        web.loadData("<html><body style='background:#14161a'></body></html>", "text/html", "utf-8")
+        pedirServidor(msg)
+    }
+
+    /** Funciones que la web puede llamar como window.Android.xxx() */
+    inner class Puente {
+        @JavascriptInterface
+        fun shareText(texto: String) = runOnUiThread {
+            startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto), "Compartir"))
+        }
+
+        @JavascriptInterface
+        fun shareImage(dataUrl: String) {
+            try {
+                val bytes = Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT)
+                val f = File(cacheDir, "wishlist.png").apply { writeBytes(bytes) }
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.archivos", f)
+                runOnUiThread {
+                    startActivity(Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Compartir wishlist"))
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "No se pudo compartir", Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        @JavascriptInterface
+        fun cambiarServidor() = runOnUiThread { pedirServidor() }
+    }
+}

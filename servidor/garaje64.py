@@ -1,0 +1,1320 @@
+#!/usr/bin/env python3
+"""Garaje64 - servidor de colección diecast para la Raspberry Pi.
+
+Solo usa la librería estándar de Python (sin pip install).
+Arranque:  python3 garaje64.py           (puerto en config.json, por defecto 8796)
+"""
+import base64
+import http.cookiejar
+import difflib
+import json
+import math
+import statistics
+import os
+import re
+import sqlite3
+import threading
+import time
+import traceback
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "0.2.1"
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.path.join(BASE, "datos")
+PHOTOS = os.path.join(DATA, "fotos")
+DB_PATH = os.path.join(DATA, "garaje64.db")
+CONFIG_PATH = os.path.join(DATA, "config.json")
+STATIC = os.path.join(BASE, "panel")
+os.makedirs(PHOTOS, exist_ok=True)
+
+UA = "Garaje64/0.1 (coleccion personal; python-urllib)"
+
+DEFAULT_CONFIG = {
+    "puerto": 8796,
+    "gemini_api_key": "",
+    "gemini_modelo": "gemini-2.5-flash",
+    "moneda": "€",
+    # Tasación diaria (cartera)
+    "tasacion_auto": True,
+    "hora_tasacion": "04:30",
+    "fuentes_precio": ["wallapop", "vinted", "ebay"],
+    "ebay_app_id": "",
+    "ebay_cert_id": "",
+    "suavizado": 0.5,          # 0 = precio del día tal cual; 0.8 = muy estable
+    "pausa_tasacion": 4,       # segundos entre búsquedas
+    "ubicacion": [40.4168, -3.7038],
+    "ultima_tasacion": "",
+    # Fuentes del catálogo: wikis MediaWiki con listas por año.
+    # {anio} se sustituye por cada año del rango.
+    "fuentes": [
+        {"marca": "Hot Wheels", "wiki": "https://hotwheels.fandom.com",
+         "pagina": "List_of_{anio}_Hot_Wheels", "desde": 2015, "hasta": 2026},
+        {"marca": "Matchbox", "wiki": "https://matchbox.fandom.com",
+         "pagina": "List_of_{anio}_Matchbox", "desde": 2015, "hasta": 2026},
+    ],
+}
+
+
+# ----------------------------------------------------------------- config
+_cfg_lock = threading.Lock()
+
+
+def load_config():
+    with _cfg_lock:
+        cfg = dict(DEFAULT_CONFIG)
+        if os.path.exists(CONFIG_PATH):
+            try:
+                with open(CONFIG_PATH, encoding="utf-8") as f:
+                    cfg.update(json.load(f))
+            except Exception:
+                traceback.print_exc()
+        else:
+            with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+        return cfg
+
+
+def save_config(cfg):
+    with _cfg_lock:
+        tmp = CONFIG_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG_PATH)
+        try:
+            os.chmod(CONFIG_PATH, 0o600)
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------- db
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS catalogo (
+  id INTEGER PRIMARY KEY,
+  marca TEXT NOT NULL,
+  anio INTEGER,
+  toy TEXT,
+  col TEXT,
+  nombre TEXT NOT NULL,
+  serie TEXT,
+  serie_num TEXT,
+  color TEXT,
+  imagen TEXT,
+  fuente TEXT,
+  creado REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_cat ON catalogo(marca, anio, nombre, serie, toy);
+CREATE INDEX IF NOT EXISTS ix_cat_nombre ON catalogo(nombre);
+CREATE TABLE IF NOT EXISTS piezas (
+  id INTEGER PRIMARY KEY,
+  catalogo_id INTEGER REFERENCES catalogo(id) ON DELETE SET NULL,
+  estado TEXT NOT NULL DEFAULT 'garaje',   -- garaje | wishlist
+  marca TEXT, nombre TEXT NOT NULL, serie TEXT, anio INTEGER, color TEXT,
+  formato TEXT DEFAULT 'blister',          -- blister | suelto | caja
+  cantidad INTEGER DEFAULT 1,
+  precio_pagado REAL,
+  valor_estimado REAL,
+  precio_venta REAL,
+  en_venta INTEGER DEFAULT 0,
+  etiquetas TEXT,                           -- TH, STH, RLC, Premium...
+  notas TEXT,
+  foto TEXT,
+  creado REAL, actualizado REAL
+);
+CREATE INDEX IF NOT EXISTS ix_piezas_estado ON piezas(estado);
+CREATE TABLE IF NOT EXISTS cotizaciones (
+  pieza_id INTEGER, fecha TEXT, mediana REAL, minimo REAL, maximo REAL,
+  muestras INTEGER, fuentes TEXT, consulta TEXT,
+  PRIMARY KEY (pieza_id, fecha)
+);
+CREATE TABLE IF NOT EXISTS cartera_diaria (
+  fecha TEXT, pieza_id INTEGER, nombre TEXT, marca TEXT, serie TEXT, etiquetas TEXT,
+  cantidad INTEGER, valor_unit REAL, coste_unit REAL,
+  PRIMARY KEY (fecha, pieza_id)
+);
+CREATE INDEX IF NOT EXISTS ix_cd_fecha ON cartera_diaria(fecha);
+"""
+
+MIGRACIONES = [
+    "ALTER TABLE piezas ADD COLUMN tasar INTEGER DEFAULT 1",
+    "ALTER TABLE piezas ADD COLUMN busqueda TEXT",
+    "ALTER TABLE piezas ADD COLUMN valor_mercado REAL",
+    "ALTER TABLE piezas ADD COLUMN valor_mercado_fecha TEXT",
+]
+
+# valor que cuenta para la cartera: mercado si se tasa; si no, el manual; si no, lo pagado
+VALOR_SQL = ("CASE WHEN ifnull(tasar,1)=1 AND valor_mercado IS NOT NULL THEN valor_mercado "
+             "ELSE COALESCE(valor_estimado, precio_pagado, 0) END")
+
+_db_lock = threading.Lock()
+
+
+def db():
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    return con
+
+
+def init_db():
+    with db() as con:
+        con.executescript(SCHEMA)
+        for m in MIGRACIONES:
+            try:
+                con.execute(m)
+            except sqlite3.OperationalError:
+                pass  # ya existe
+        con.execute("DROP VIEW IF EXISTS v_piezas")
+        con.execute(f"CREATE VIEW v_piezas AS SELECT *, {VALOR_SQL} AS valor_actual FROM piezas")
+        con.execute("PRAGMA journal_mode=WAL")
+
+
+def rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+# ------------------------------------------------------ importador de wiki
+def http_get_json(url, timeout=40):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def limpiar_wiki(txt):
+    """Quita marcado MediaWiki de una celda y devuelve texto plano."""
+    if not txt:
+        return ""
+    t = txt
+    t = re.sub(r"<ref[^>]*/>", "", t)
+    t = re.sub(r"<ref[^>]*>.*?</ref>", "", t, flags=re.S)
+    t = re.sub(r"<br\s*/?>", " / ", t, flags=re.I)
+    t = re.sub(r"<[^>]+>", "", t)
+    t = re.sub(r"\[\[(?:File|Image|Archivo):[^\]]*\]\]", "", t, flags=re.I)
+    t = re.sub(r"\[\[([^\]|]*)\|([^\]]*)\]\]", r"\2", t)
+    t = re.sub(r"\[\[([^\]]*)\]\]", r"\1", t)
+    t = re.sub(r"\[https?://\S+\s+([^\]]*)\]", r"\1", t)
+    t = re.sub(r"\{\{[^{}]*\}\}", "", t)
+    t = t.replace("'''", "").replace("''", "")
+    t = re.sub(r"\s+", " ", t)
+    return t.strip(" |-").strip()
+
+
+def extraer_imagen(celda, wiki):
+    m = re.search(r"\[\[(?:File|Image):([^\]|]+)", celda or "", re.I)
+    if not m:
+        m = re.search(r"([\w\-\.\(\) ,']+\.(?:jpe?g|png|gif|webp))", celda or "", re.I)
+    if not m:
+        return ""
+    nombre = m.group(1).strip().replace(" ", "_")
+    return f"{wiki}/wiki/Special:FilePath/{urllib.parse.quote(nombre)}"
+
+
+def partir_celdas(linea, sep):
+    """Parte '| a || b || c' respetando enlaces [[x|y]] y plantillas {{x|y}}."""
+    linea = linea[1:]
+    celdas, buf, prof = [], "", 0
+    i = 0
+    while i < len(linea):
+        dos = linea[i:i + 2]
+        if dos in ("[[", "{{"):
+            prof += 1; buf += dos; i += 2; continue
+        if dos in ("]]", "}}"):
+            prof = max(0, prof - 1); buf += dos; i += 2; continue
+        if prof == 0 and dos == sep * 2:
+            celdas.append(buf); buf = ""; i += 2; continue
+        buf += linea[i]; i += 1
+    celdas.append(buf)
+    out = []
+    for c in celdas:
+        # quitar atributos tipo  style="..." | contenido
+        partes, b2, p2 = [], "", 0
+        for j, ch in enumerate(c):
+            if c[j:j + 2] in ("[[", "{{"):
+                p2 += 1
+            if c[j:j + 2] in ("]]", "}}"):
+                p2 = max(0, p2 - 1)
+            if ch == "|" and p2 == 0:
+                partes.append(b2); b2 = ""; continue
+            b2 += ch
+        partes.append(b2)
+        if len(partes) > 1 and re.search(r"(style|align|rowspan|colspan|class|width)\s*=", partes[0]):
+            c = "|".join(partes[1:])
+        out.append(c.strip())
+    return out
+
+
+def parse_tablas(wikitext):
+    """Devuelve lista de tablas: cada una {cabecera:[...], filas:[[...]]}."""
+    tablas, actual, fila = [], None, None
+    for raw in wikitext.splitlines():
+        ln = raw.strip()
+        if ln.startswith("{|"):
+            actual = {"cabecera": [], "filas": []}; fila = None; continue
+        if actual is None:
+            continue
+        if ln.startswith("|}"):
+            if fila:
+                actual["filas"].append(fila)
+            tablas.append(actual); actual = None; fila = None; continue
+        if ln.startswith("|-"):
+            if fila:
+                actual["filas"].append(fila)
+            fila = []; continue
+        if ln.startswith("|+"):
+            continue
+        if ln.startswith("!"):
+            actual["cabecera"].extend(limpiar_wiki(c).lower() for c in partir_celdas(ln, "!"))
+            continue
+        if ln.startswith("|"):
+            if fila is None:
+                fila = []
+            fila.extend(partir_celdas(ln, "|"))
+        elif fila:
+            fila[-1] += " " + ln
+    return tablas
+
+
+def mapear_columnas(cab):
+    idx = {}
+    for i, h in enumerate(cab):
+        if "toy" in h and "toy" not in idx:
+            idx["toy"] = i
+        elif re.search(r"col(\.|lection)?\s*#|^col", h) and "col" not in idx:
+            idx["col"] = i
+        elif re.search(r"model|casting|name|nombre", h) and "nombre" not in idx:
+            idx["nombre"] = i
+        elif re.search(r"series\s*#|serie\s*#|series no", h) and "serie_num" not in idx:
+            idx["serie_num"] = i
+        elif re.search(r"series|serie|segment", h) and "serie" not in idx:
+            idx["serie"] = i
+        elif re.search(r"colou?r", h) and "color" not in idx:
+            idx["color"] = i
+        elif re.search(r"photo|image|picture|foto", h) and "imagen" not in idx:
+            idx["imagen"] = i
+    return idx
+
+
+def piezas_de_wikitext(wikitext, marca, anio, wiki):
+    salida = []
+    for t in parse_tablas(wikitext):
+        idx = mapear_columnas(t["cabecera"])
+        if "nombre" not in idx:
+            continue
+        for f in t["filas"]:
+            if len(f) <= idx["nombre"]:
+                continue
+            g = lambda k: limpiar_wiki(f[idx[k]]) if k in idx and idx[k] < len(f) else ""
+            nombre = g("nombre")
+            if not nombre or len(nombre) > 120:
+                continue
+            img = ""
+            if "imagen" in idx and idx["imagen"] < len(f):
+                img = extraer_imagen(f[idx["imagen"]], wiki)
+            if not img:
+                img = extraer_imagen(" ".join(f), wiki)
+            salida.append({
+                "marca": marca, "anio": anio, "toy": g("toy"), "col": g("col"),
+                "nombre": nombre, "serie": g("serie"), "serie_num": g("serie_num"),
+                "color": g("color"), "imagen": img, "fuente": wiki,
+            })
+    return salida
+
+
+IMPORT = {"activo": False, "log": [], "insertados": 0, "inicio": None, "fin": None}
+
+
+def log_import(msg):
+    IMPORT["log"].append(time.strftime("%H:%M:%S ") + msg)
+    IMPORT["log"] = IMPORT["log"][-200:]
+    print("[import]", msg, flush=True)
+
+
+def importar(marca=None, anio=None):
+    cfg = load_config()
+    IMPORT.update(activo=True, log=[], insertados=0, inicio=time.time(), fin=None)
+    try:
+        for fu in cfg.get("fuentes", []):
+            if marca and fu["marca"].lower() != marca.lower():
+                continue
+            anios = [anio] if anio else range(int(fu["desde"]), int(fu["hasta"]) + 1)
+            for a in anios:
+                pagina = fu["pagina"].replace("{anio}", str(a))
+                url = (f"{fu['wiki']}/api.php?action=parse&prop=wikitext&format=json"
+                       f"&redirects=1&page={urllib.parse.quote(pagina)}")
+                try:
+                    js = http_get_json(url)
+                except Exception as e:
+                    log_import(f"{fu['marca']} {a}: error de red ({e})")
+                    continue
+                if "error" in js:
+                    log_import(f"{fu['marca']} {a}: página no encontrada")
+                    continue
+                wt = js["parse"]["wikitext"]["*"]
+                lista = piezas_de_wikitext(wt, fu["marca"], a, fu["wiki"])
+                n = guardar_catalogo(lista)
+                IMPORT["insertados"] += n
+                log_import(f"{fu['marca']} {a}: {len(lista)} leídos, {n} nuevos")
+                time.sleep(1.5)  # ser amable con la wiki
+    except Exception as e:
+        log_import("Error: " + repr(e))
+        traceback.print_exc()
+    finally:
+        IMPORT.update(activo=False, fin=time.time())
+        log_import(f"Terminado. Nuevos en total: {IMPORT['insertados']}")
+
+
+def guardar_catalogo(lista):
+    n = 0
+    with _db_lock, db() as con:
+        for p in lista:
+            cur = con.execute(
+                """INSERT OR IGNORE INTO catalogo
+                   (marca,anio,toy,col,nombre,serie,serie_num,color,imagen,fuente,creado)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (p["marca"], p.get("anio"), p.get("toy", ""), p.get("col", ""), p["nombre"],
+                 p.get("serie", ""), p.get("serie_num", ""), p.get("color", ""),
+                 p.get("imagen", ""), p.get("fuente", "manual"), time.time()))
+            n += cur.rowcount
+    return n
+
+
+# ---------------------------------------------------------------- escáner
+PROMPT_SCAN = """Eres un experto en coches de colección diecast a escala 1:64
+(Hot Wheels, Matchbox, Majorette, Mini GT, Tarmac Works, Kaido House, Pop Race, BBR...).
+Identifica el coche de la foto (puede estar en blister o suelto). Lee el texto del
+blister si se ve. Responde SOLO con JSON con estas claves:
+{"marca": str, "nombre": str (nombre del casting/modelo tal y como lo usa la marca),
+ "serie": str, "anio": int|null, "color": str, "formato": "blister"|"suelto"|"caja",
+ "etiquetas": [str] (p.ej. "Treasure Hunt", "Super Treasure Hunt", "RLC", "Premium"),
+ "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
+
+
+def gemini_identificar(img_b64, mime):
+    cfg = load_config()
+    key = cfg.get("gemini_api_key", "").strip()
+    if not key:
+        raise ValueError("Falta la API key de Gemini (pestaña Ajustes)")
+    modelo = cfg.get("gemini_modelo") or "gemini-2.5-flash"
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{modelo}:generateContent")
+    body = {
+        "contents": [{"parts": [
+            {"text": PROMPT_SCAN},
+            {"inline_data": {"mime_type": mime, "data": img_b64}},
+        ]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+    }
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "x-goog-api-key": key, "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            js = json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"Gemini respondió {e.code}: {e.read().decode()[:300]}")
+    texto = js["candidates"][0]["content"]["parts"][0]["text"]
+    texto = re.sub(r"^```(json)?|```$", "", texto.strip()).strip()
+    return json.loads(texto)
+
+
+def normal(s):
+    s = (s or "").lower()
+    s = re.sub(r"[^a-z0-9 ]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def candidatos_catalogo(nombre, marca=None, anio=None, limite=8):
+    n = normal(nombre)
+    if not n:
+        return []
+    with db() as con:
+        palabras = [w for w in n.split() if len(w) > 2][:4]
+        q = "SELECT * FROM catalogo WHERE 1=1"
+        args = []
+        if marca:
+            q += " AND lower(marca)=lower(?)"; args.append(marca)
+        if palabras:
+            q += " AND (" + " OR ".join("lower(nombre) LIKE ?" for _ in palabras) + ")"
+            args += [f"%{w}%" for w in palabras]
+        lista = rows(con.execute(q + " LIMIT 400", args))
+    for c in lista:
+        s = difflib.SequenceMatcher(None, n, normal(c["nombre"])).ratio()
+        if anio and c.get("anio") == anio:
+            s += 0.15
+        c["puntuacion"] = round(s, 3)
+    lista.sort(key=lambda c: -c["puntuacion"])
+    return marcar_poseidos(lista[:limite])
+
+
+def marcar_poseidos(lista):
+    if not lista:
+        return lista
+    ids = [c["id"] for c in lista]
+    with db() as con:
+        q = ("SELECT catalogo_id, estado, SUM(cantidad) c FROM piezas WHERE catalogo_id IN (%s) "
+             "GROUP BY catalogo_id, estado" % ",".join("?" * len(ids)))
+        info = {}
+        for r in con.execute(q, ids):
+            info.setdefault(r["catalogo_id"], {})[r["estado"]] = r["c"]
+    for c in lista:
+        d = info.get(c["id"], {})
+        c["tengo"] = d.get("garaje", 0) or 0
+        c["en_wishlist"] = bool(d.get("wishlist"))
+    return lista
+
+
+# ------------------------------------------------------------------ fotos
+def guardar_foto(data_url):
+    m = re.match(r"data:(image/[\w+]+);base64,(.*)$", data_url or "", re.S)
+    if not m:
+        raise ValueError("Imagen no válida")
+    ext = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(m.group(1), "jpg")
+    raw = base64.b64decode(m.group(2))
+    if len(raw) > 8 * 1024 * 1024:
+        raise ValueError("Imagen demasiado grande")
+    nombre = f"{uuid.uuid4().hex}.{ext}"
+    with open(os.path.join(PHOTOS, nombre), "wb") as f:
+        f.write(raw)
+    return nombre
+
+
+def borrar_foto(nombre):
+    if nombre and re.fullmatch(r"[0-9a-f]{32}\.\w+", nombre):
+        try:
+            os.remove(os.path.join(PHOTOS, nombre))
+        except FileNotFoundError:
+            pass
+
+
+# ------------------------------------------------------------------ piezas
+CAMPOS_PIEZA = ["tasar", "busqueda", "catalogo_id", "estado", "marca", "nombre", "serie", "anio", "color", "formato",
+                "cantidad", "precio_pagado", "valor_estimado", "precio_venta", "en_venta",
+                "etiquetas", "notas"]
+
+
+def limpiar_pieza(d, parcial=False):
+    out = {}
+    for k in CAMPOS_PIEZA:
+        if k not in d:
+            continue
+        v = d[k]
+        if k in ("anio", "cantidad", "catalogo_id", "en_venta", "tasar"):
+            v = int(v) if v not in (None, "") else None
+        elif k in ("precio_pagado", "valor_estimado", "precio_venta"):
+            v = float(str(v).replace(",", ".")) if v not in (None, "") else None
+        elif k == "etiquetas" and isinstance(v, list):
+            v = ", ".join(v)
+        elif v is not None:
+            v = str(v).strip()
+        out[k] = v
+    if out.get("estado") not in (None, "garaje", "wishlist"):
+        raise ValueError("estado debe ser garaje o wishlist")
+    if not parcial:
+        if out.get("catalogo_id") and not out.get("nombre"):
+            with db() as con:
+                c = con.execute("SELECT * FROM catalogo WHERE id=?", (out["catalogo_id"],)).fetchone()
+            if c:
+                for k in ("marca", "nombre", "serie", "anio", "color"):
+                    out.setdefault(k, c[k])
+                    if not out.get(k):
+                        out[k] = c[k]
+        if not out.get("nombre"):
+            raise ValueError("Falta el nombre")
+        out.setdefault("estado", "garaje")
+        if not out.get("formato"):
+            out["formato"] = "blister"
+        if not out.get("cantidad"):
+            out["cantidad"] = 1
+    return out
+
+
+SQL_PIEZA = """SELECT p.*, c.imagen AS cat_imagen, c.toy AS cat_toy, c.col AS cat_col
+               FROM v_piezas p LEFT JOIN catalogo c ON c.id=p.catalogo_id"""
+
+
+def listar_piezas(qs):
+    q = SQL_PIEZA + " WHERE 1=1"
+    args = []
+    estado = qs.get("estado")
+    if estado:
+        q += " AND p.estado=?"; args.append(estado)
+    for campo in ("marca", "serie", "color", "formato"):
+        if qs.get(campo):
+            q += f" AND lower(p.{campo})=lower(?)"; args.append(qs[campo])
+    if qs.get("anio"):
+        q += " AND p.anio=?"; args.append(int(qs["anio"]))
+    if qs.get("venta") == "1":
+        q += " AND (p.en_venta=1 OR p.cantidad>1) AND p.estado='garaje'"
+    if qs.get("etiqueta"):
+        q += " AND lower(p.etiquetas) LIKE ?"; args.append(f"%{qs['etiqueta'].lower()}%")
+    if qs.get("q"):
+        for w in qs["q"].split():
+            q += " AND lower(p.nombre||' '||ifnull(p.serie,'')||' '||ifnull(p.marca,'')||' '||ifnull(p.notas,'')) LIKE ?"
+            args.append(f"%{w.lower()}%")
+    orden = {"nombre": "p.nombre COLLATE NOCASE", "anio": "p.anio DESC, p.nombre",
+             "valor": "p.valor_actual DESC",
+             "marca": "p.marca, p.serie, p.nombre"}.get(qs.get("orden"), "p.creado DESC")
+    q += " ORDER BY " + orden
+    with db() as con:
+        return rows(con.execute(q, args))
+
+
+def facetas_piezas(estado):
+    out = {}
+    with db() as con:
+        for campo in ("marca", "serie", "anio", "color"):
+            out[campo] = [r[0] for r in con.execute(
+                f"SELECT DISTINCT {campo} FROM piezas WHERE estado=? AND {campo} IS NOT NULL "
+                f"AND {campo}<>'' ORDER BY {campo}", (estado,))]
+    return out
+
+
+def stats():
+    with db() as con:
+        g = con.execute("""SELECT COUNT(*) modelos, ifnull(SUM(cantidad),0) piezas,
+                    ifnull(SUM(precio_pagado*cantidad),0) gastado,
+                    ifnull(SUM(valor_actual*cantidad),0) valor,
+                    ifnull(SUM(CASE WHEN cantidad>1 THEN cantidad-1 ELSE 0 END),0) repes,
+                    ifnull(SUM(en_venta),0) en_venta
+                    FROM v_piezas WHERE estado='garaje'""").fetchone()
+        w = con.execute("SELECT COUNT(*) n, ifnull(SUM(valor_estimado),0) v "
+                        "FROM v_piezas WHERE estado='wishlist'").fetchone()
+
+        def agrupa(campo, limite=12):
+            return rows(con.execute(
+                f"""SELECT ifnull(nullif({campo},''),'(sin dato)') k, SUM(cantidad) n,
+                    ifnull(SUM(valor_actual*cantidad),0) valor
+                    FROM v_piezas WHERE estado='garaje' GROUP BY k ORDER BY n DESC LIMIT ?""", (limite,)))
+
+        top = rows(con.execute(
+            """SELECT id,nombre,marca,serie,anio,valor_actual valor
+               FROM v_piezas WHERE estado='garaje' AND valor_actual IS NOT NULL
+               ORDER BY valor DESC LIMIT 10"""))
+        meses = rows(con.execute(
+            """SELECT strftime('%Y-%m', creado,'unixepoch') k, SUM(cantidad) n,
+                      ifnull(SUM(precio_pagado*cantidad),0) gastado
+               FROM v_piezas WHERE estado='garaje' GROUP BY k ORDER BY k DESC LIMIT 12"""))
+        cat = con.execute("SELECT COUNT(*) FROM catalogo").fetchone()[0]
+    return {"garaje": dict(g), "wishlist": dict(w), "por_marca": agrupa("marca"),
+            "por_serie": agrupa("serie"), "por_anio": agrupa("anio"),
+            "top_valor": top, "por_mes": meses[::-1], "catalogo": cat}
+
+
+# --------------------------------------------------------------- catálogo
+def buscar_catalogo(qs):
+    q = "SELECT * FROM catalogo WHERE 1=1"
+    args = []
+    for campo in ("marca", "serie"):
+        if qs.get(campo):
+            q += f" AND lower({campo})=lower(?)"; args.append(qs[campo])
+    if qs.get("anio"):
+        q += " AND anio=?"; args.append(int(qs["anio"]))
+    if qs.get("q"):
+        for w in qs["q"].split():
+            q += " AND lower(nombre||' '||ifnull(serie,'')||' '||ifnull(toy,'')||' '||ifnull(col,'')) LIKE ?"
+            args.append(f"%{w.lower()}%")
+    lim = min(int(qs.get("limit", 60)), 200)
+    off = int(qs.get("offset", 0))
+    q += " ORDER BY anio DESC, CAST(col AS INTEGER), nombre LIMIT ? OFFSET ?"
+    args += [lim, off]
+    with db() as con:
+        return marcar_poseidos(rows(con.execute(q, args)))
+
+
+def facetas_catalogo(qs):
+    with db() as con:
+        marcas = [r[0] for r in con.execute("SELECT DISTINCT marca FROM catalogo ORDER BY marca")]
+        a_q, a_args = "SELECT DISTINCT anio FROM catalogo WHERE anio IS NOT NULL", []
+        s_q, s_args = "SELECT serie, COUNT(*) n FROM catalogo WHERE serie<>''", []
+        if qs.get("marca"):
+            a_q += " AND marca=?"; a_args.append(qs["marca"])
+            s_q += " AND marca=?"; s_args.append(qs["marca"])
+        if qs.get("anio"):
+            s_q += " AND anio=?"; s_args.append(int(qs["anio"]))
+        anios = [r[0] for r in con.execute(a_q + " ORDER BY anio DESC", a_args)]
+        series = [r[0] for r in con.execute(s_q + " GROUP BY serie ORDER BY n DESC LIMIT 150", s_args)]
+    return {"marcas": marcas, "anios": anios, "series": series}
+
+
+# ---------------------------------------------------------------- tasación
+def hoy():
+    return time.strftime("%Y-%m-%d")
+
+
+def foto_diaria(fecha=None):
+    """Guarda cómo está la colección hoy (una fila por pieza). Es la base del gráfico."""
+    fecha = fecha or hoy()
+    with _db_lock, db() as con:
+        con.execute("DELETE FROM cartera_diaria WHERE fecha=?", (fecha,))
+        con.execute("""INSERT INTO cartera_diaria
+            (fecha,pieza_id,nombre,marca,serie,etiquetas,cantidad,valor_unit,coste_unit)
+            SELECT ?, id, nombre, ifnull(nullif(marca,''),'(sin marca)'), serie, etiquetas,
+                   cantidad, valor_actual, precio_pagado
+            FROM v_piezas WHERE estado='garaje'""", (fecha,))
+
+
+UA_WEB = ("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) "
+          "Chrome/126.0 Mobile Safari/537.36")
+
+
+def _items_wallapop(obj, out):
+    """Recorre la respuesta buscando anuncios ({title, price}), sea cual sea su anidación."""
+    if isinstance(obj, dict):
+        t, p = obj.get("title"), obj.get("price")
+        if isinstance(t, str) and p is not None:
+            v = p.get("amount") if isinstance(p, dict) else p
+            res = obj.get("reserved")
+            reservado = res.get("flag") if isinstance(res, dict) else bool(res)
+            try:
+                if not reservado:
+                    slug = obj.get("web_slug")
+                    out.append({"precio": float(v), "titulo": t, "fuente": "wallapop",
+                                "url": f"https://es.wallapop.com/item/{slug}" if slug else None})
+            except (TypeError, ValueError):
+                pass
+            return
+        for v in obj.values():
+            _items_wallapop(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _items_wallapop(v, out)
+
+
+def precios_wallapop(q, cfg):
+    lat, lon = (cfg.get("ubicacion") or [40.4168, -3.7038])[:2]
+    params = {"keywords": q, "source": "search_box", "order_by": "most_relevance",
+              "latitude": lat, "longitude": lon}
+    req = urllib.request.Request(
+        "https://api.wallapop.com/api/v3/search?" + urllib.parse.urlencode(params),
+        headers={"User-Agent": UA_WEB, "Accept": "application/json, text/plain, */*",
+                 "Accept-Language": "es-ES,es;q=0.9", "X-DeviceOS": "0",
+                 "Origin": "https://es.wallapop.com", "Referer": "https://es.wallapop.com/"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        js = json.loads(r.read().decode())
+    out = []
+    _items_wallapop(js, out)
+    return out
+
+
+PAISES_UE = {"AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT",
+              "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE"}
+
+_ebay_tok = {"t": None, "exp": 0.0}
+
+
+def ebay_token(cfg):
+    if _ebay_tok["t"] and time.time() < _ebay_tok["exp"] - 120:
+        return _ebay_tok["t"]
+    cred = base64.b64encode(f"{cfg['ebay_app_id']}:{cfg['ebay_cert_id']}".encode()).decode()
+    data = urllib.parse.urlencode({"grant_type": "client_credentials",
+                                   "scope": "https://api.ebay.com/oauth/api_scope"}).encode()
+    req = urllib.request.Request("https://api.ebay.com/identity/v1/oauth2/token", data=data,
+                                 method="POST", headers={
+                                     "Authorization": "Basic " + cred,
+                                     "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        js = json.loads(r.read().decode())
+    _ebay_tok.update(t=js["access_token"], exp=time.time() + int(js.get("expires_in", 7200)))
+    return _ebay_tok["t"]
+
+
+def precios_ebay(q, cfg):
+    if not (cfg.get("ebay_app_id") and cfg.get("ebay_cert_id")):
+        return []
+    params = {"q": q, "limit": "100",
+              "filter": "buyingOptions:{FIXED_PRICE},priceCurrency:EUR,deliveryCountry:ES"}
+    req = urllib.request.Request(
+        "https://api.ebay.com/buy/browse/v1/item_summary/search?" + urllib.parse.urlencode(params),
+        headers={"Authorization": "Bearer " + ebay_token(cfg), "X-EBAY-C-MARKETPLACE-ID": "EBAY_ES",
+                 "Accept-Language": "es-ES", "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        js = json.loads(r.read().decode())
+    out = []
+    for it in js.get("itemSummaries") or []:
+        pr = it.get("price") or {}
+        pais = ((it.get("itemLocation") or {}).get("country") or "").upper()
+        if pais not in PAISES_UE:
+            continue  # solo vendedores de la Unión Europea
+        if pr.get("currency") == "EUR":
+            try:
+                out.append({"precio": float(pr["value"]), "titulo": it.get("title", ""),
+                            "fuente": "ebay", "url": it.get("itemWebUrl")})
+            except (KeyError, TypeError, ValueError):
+                pass
+    return out
+
+
+_vinted = {"op": None, "t": 0.0}
+
+
+def _vinted_opener(nueva=False):
+    """Sesión anónima de vinted.es: visitar la portada da la cookie que pide su API."""
+    if _vinted["op"] and not nueva and time.time() - _vinted["t"] < 3600:
+        return _vinted["op"]
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    op.addheaders = [("User-Agent", UA_WEB), ("Accept-Language", "es-ES,es;q=0.9")]
+    op.open("https://www.vinted.es/", timeout=30).read()
+    _vinted.update(op=op, t=time.time())
+    return op
+
+
+def _items_vinted(js):
+    out = []
+    for it in js.get("items") or []:
+        p = it.get("price")
+        if isinstance(p, dict):
+            v, mon = p.get("amount"), p.get("currency_code") or "EUR"
+        else:
+            v, mon = p, it.get("currency") or "EUR"
+        if mon != "EUR" or it.get("is_reserved") or it.get("is_closed"):
+            continue
+        try:
+            out.append({"precio": float(v), "titulo": it.get("title") or "", "fuente": "vinted",
+                        "url": it.get("url")})
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def precios_vinted(q, cfg):
+    url = "https://www.vinted.es/api/v2/catalog/items?" + urllib.parse.urlencode(
+        {"search_text": q, "per_page": 96, "order": "relevance"})
+    for intento in (0, 1):
+        op = _vinted_opener(nueva=bool(intento))
+        req = urllib.request.Request(url, headers={"Accept": "application/json, text/plain, */*",
+                                                   "Referer": "https://www.vinted.es/catalog"})
+        try:
+            with op.open(req, timeout=30) as r:
+                return _items_vinted(json.loads(r.read().decode()))
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403) and not intento:
+                continue  # sesión caducada: se pide otra
+            raise
+    return []
+
+
+FUENTES_PRECIO = {"wallapop": precios_wallapop, "vinted": precios_vinted, "ebay": precios_ebay}
+RUIDO = re.compile(r"\b(lote|lot|pack|bundle|set de|coleccion completa|\d{1,3} ?(coches|cars|unidades|uds)"
+                   r"|x ?\d{1,2}|caja vac\w*|solo caja|custom|repuesto|ruedas?|pegatinas?|vitrina|expositor)\b",
+                   re.I)
+VARIANTE = re.compile(r"\b(sth|\$th|super ?treasure|treasure ?hunt|t ?hunt|rlc|chase|zamac)\b", re.I)
+STOP = {"the", "and", "con", "del", "los", "las", "hot", "wheels", "matchbox", "diecast", "escala", "164"}
+
+
+def consulta_auto(p):
+    q = f"{p.get('marca') or ''} {p.get('nombre') or ''}"
+    q = re.sub(r"[()\[\]\"“”]", " ", q)
+    et = (p.get("etiquetas") or "").lower()
+    if "super treasure" in et or re.search(r"\bsth\b", et):
+        q += " super treasure hunt"
+    elif "rlc" in et:
+        q += " rlc"
+    return re.sub(r"\s+", " ", q).strip()
+
+
+def relevantes(items, referencia, marca):
+    marca_w = set(normal(marca).split())
+    toks = [w for w in normal(referencia).split() if len(w) > 1 and w not in marca_w and w not in STOP]
+    necesarios = max(1, math.ceil(len(toks) * 0.6))
+    ref = normal(referencia)
+    ok = []
+    for it in items:
+        if RUIDO.search(it["titulo"]):
+            continue
+        # las variantes caras (TH, STH, RLC...) solo cuentan si la pieza lo es
+        variante = VARIANTE.search(it["titulo"])
+        if variante and not VARIANTE.search(ref):
+            continue
+        tt = normal(it["titulo"])
+        palabras = set(tt.split())
+        if sum(1 for w in toks if w in palabras or (len(w) > 3 and w in tt)) >= necesarios:
+            ok.append(it)
+    return ok
+
+
+def resumen_precios(items):
+    ps = sorted(i["precio"] for i in items if 0.3 <= i["precio"] <= 5000)
+    if len(ps) >= 4:  # quita extremos (rango intercuartílico)
+        q1, _, q3 = statistics.quantiles(ps, n=4)
+        iqr = q3 - q1
+        ps = [p for p in ps if q1 - 1.5 * iqr <= p <= q3 + 1.5 * iqr]
+    if not ps:
+        return None
+    return {"mediana": round(statistics.median(ps), 2), "minimo": ps[0], "maximo": ps[-1],
+            "muestras": len(ps)}
+
+
+def tasar_pieza(p, cfg):
+    """Busca la pieza en las fuentes y devuelve el resumen de precios (no guarda nada)."""
+    personal = (p.get("busqueda") or "").strip()
+    q = personal or consulta_auto(p)
+    items, por_fuente, errores = [], {}, []
+    for f in cfg.get("fuentes_precio") or []:
+        fn = FUENTES_PRECIO.get(f)
+        if not fn:
+            continue
+        try:
+            lst = fn(q, cfg)
+        except Exception as e:
+            errores.append(f"{f}: {e}")
+            lst = []
+        lst = relevantes(lst, q, p.get("marca") or "")
+        por_fuente[f] = len(lst)
+        items += lst
+    res = resumen_precios(items)
+    items.sort(key=lambda i: i["precio"])
+    return {"consulta": q, "resumen": res, "por_fuente": por_fuente, "errores": errores,
+            "muestras": items[:40]}
+
+
+def guardar_cotizacion(p, r, cfg):
+    res = r.get("resumen")
+    if not res or res["muestras"] < 2:
+        return None
+    s = min(0.95, max(0.0, float(cfg.get("suavizado", 0.5) or 0)))
+    prev = p.get("valor_mercado")
+    nuevo = res["mediana"] if prev is None else round(prev * s + res["mediana"] * (1 - s), 2)
+    with _db_lock, db() as con:
+        con.execute("""INSERT OR REPLACE INTO cotizaciones
+            (pieza_id,fecha,mediana,minimo,maximo,muestras,fuentes,consulta) VALUES (?,?,?,?,?,?,?,?)""",
+                    (p["id"], hoy(), res["mediana"], res["minimo"], res["maximo"], res["muestras"],
+                     json.dumps(r["por_fuente"]), r["consulta"]))
+        con.execute("UPDATE piezas SET valor_mercado=?, valor_mercado_fecha=? WHERE id=?",
+                    (nuevo, hoy(), p["id"]))
+    return nuevo
+
+
+TASA = {"activo": False, "log": [], "hechas": 0, "total": 0, "inicio": None, "fin": None}
+
+
+def log_tasa(msg):
+    TASA["log"].append(time.strftime("%H:%M:%S ") + msg)
+    TASA["log"] = TASA["log"][-300:]
+    print("[tasar]", msg, flush=True)
+
+
+def tasar_todo(solo_id=None):
+    if TASA["activo"]:
+        return
+    cfg = load_config()
+    TASA.update(activo=True, log=[], hechas=0, total=0, inicio=time.time(), fin=None)
+    try:
+        q = "SELECT * FROM piezas WHERE estado='garaje' AND ifnull(tasar,1)=1"
+        with db() as con:
+            ps = rows(con.execute(q + " AND id=?", (solo_id,)) if solo_id else con.execute(q))
+        TASA["total"] = len(ps)
+        if not cfg.get("fuentes_precio"):
+            log_tasa("No hay fuentes de precio activadas (Ajustes)")
+        cache = {}
+        for n, p in enumerate(ps):
+            clave = ((p.get("busqueda") or "").strip() or consulta_auto(p)).lower()
+            if clave not in cache:
+                if n:
+                    time.sleep(float(cfg.get("pausa_tasacion", 4)))
+                cache[clave] = tasar_pieza(p, cfg)
+            r = cache[clave]
+            nuevo = guardar_cotizacion(p, r, cfg)
+            for e in r["errores"]:
+                log_tasa(f"{p['nombre']}: error {e}")
+            if nuevo is None:
+                log_tasa(f"{p['nombre']}: sin anuncios suficientes ({r['consulta']})")
+            else:
+                res = r["resumen"]
+                log_tasa(f"{p['nombre']}: {nuevo:.2f} (mediana {res['mediana']:.2f}, {res['muestras']} anuncios)")
+            TASA["hechas"] = n + 1
+        if not solo_id:
+            cfg = load_config()
+            cfg["ultima_tasacion"] = hoy()
+            save_config(cfg)
+    except Exception as e:
+        log_tasa("Error: " + repr(e))
+        traceback.print_exc()
+    finally:
+        foto_diaria()
+        TASA.update(activo=False, fin=time.time())
+        log_tasa("Tasación terminada")
+
+
+def planificador():
+    """Cada minuto: asegura la foto de hoy y lanza la tasación diaria a su hora."""
+    while True:
+        try:
+            with db() as con:
+                hay = con.execute("SELECT 1 FROM cartera_diaria WHERE fecha=? LIMIT 1", (hoy(),)).fetchone()
+            if not hay:
+                foto_diaria()
+            cfg = load_config()
+            if (cfg.get("tasacion_auto", True) and cfg.get("ultima_tasacion") != hoy()
+                    and time.strftime("%H:%M") >= (cfg.get("hora_tasacion") or "04:30")
+                    and not TASA["activo"]):
+                tasar_todo()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(60)
+
+
+RANGOS = {"7D": 7, "1M": 30, "3M": 91, "6M": 182, "1A": 365, "TODO": 100000}
+
+
+def reducir(lista, n=40):
+    if len(lista) <= n:
+        return lista
+    paso = (len(lista) - 1) / (n - 1)
+    return [lista[round(i * paso)] for i in range(n)]
+
+
+def cartera(qs):
+    marcas = [m for m in (qs.get("marcas") or "").split("|") if m]
+    rango = (qs.get("rango") or "1M").upper()
+    dias = RANGOS.get(rango, 30)
+    desde = time.strftime("%Y-%m-%d", time.localtime(time.time() - dias * 86400))
+    filtro, args = "", [desde]
+    if marcas:
+        filtro = " AND marca IN (%s)" % ",".join("?" * len(marcas))
+        args += marcas
+    with db() as con:
+        serie = rows(con.execute(f"""SELECT fecha, ROUND(SUM(cantidad*valor_unit),2) valor,
+                ROUND(SUM(CASE WHEN coste_unit IS NOT NULL THEN cantidad*coste_unit END),2) coste,
+                SUM(cantidad) piezas
+                FROM cartera_diaria WHERE fecha>=?{filtro} GROUP BY fecha ORDER BY fecha""", args))
+        det = rows(con.execute(f"""SELECT fecha,pieza_id,nombre,marca,serie,cantidad,valor_unit,coste_unit
+                FROM cartera_diaria WHERE fecha>=?{filtro} ORDER BY fecha""", args))
+        ult = con.execute("SELECT MAX(fecha) FROM cartera_diaria").fetchone()[0]
+        todas = [r[0] for r in con.execute(
+            "SELECT marca, SUM(cantidad*valor_unit) v FROM cartera_diaria WHERE fecha=? "
+            "GROUP BY marca ORDER BY v DESC", (ult,))]
+        imgs = {r["id"]: (("/fotos/" + r["foto"]) if r["foto"] else r["cat_imagen"])
+                for r in con.execute(SQL_PIEZA)}
+    fechas = [s["fecha"] for s in serie]
+    fin = fechas[-1] if fechas else None
+    prev = fechas[-2] if len(fechas) > 1 else None
+    porp = {}
+    for d in det:
+        porp.setdefault(d["pieza_id"], []).append(d)
+    pos, var_dia, base_dia, var_rango, base_rango, ganancia, coste_g = [], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    for pid, hist in porp.items():
+        u = hist[-1]
+        if u["fecha"] != fin:
+            continue  # ya no está en la colección
+        vu = u["valor_unit"] or 0
+        v0 = hist[0]["valor_unit"] or 0
+        vprev = next((h["valor_unit"] for h in hist if h["fecha"] == prev), None)
+        cant = u["cantidad"] or 1
+        var_rango += cant * (vu - v0)
+        base_rango += cant * v0
+        if vprev is not None:
+            var_dia += cant * (vu - vprev)
+            base_dia += cant * vprev
+        if u["coste_unit"] is not None:
+            ganancia += cant * (vu - u["coste_unit"])
+            coste_g += cant * u["coste_unit"]
+        pos.append({"pieza_id": pid, "nombre": u["nombre"], "marca": u["marca"], "serie": u["serie"],
+                    "cantidad": cant, "valor_unit": vu, "valor_total": round(cant * vu, 2),
+                    "coste_unit": u["coste_unit"], "imagen": imgs.get(pid),
+                    "cambio_dia_pct": ((vu - vprev) / vprev) if vprev else None,
+                    "cambio_rango_pct": ((vu - v0) / v0) if v0 else None,
+                    "spark": [h["valor_unit"] for h in reducir(hist, 30)]})
+    u = serie[-1] if serie else {"valor": 0, "coste": 0, "piezas": 0}
+    cfg = load_config()
+    return {
+        "serie": serie, "posiciones": pos, "marcas": todas, "rango": rango,
+        "resumen": {"valor": u["valor"] or 0, "coste": u["coste"] or 0, "piezas": u["piezas"] or 0,
+                    "ganancia": round(ganancia, 2), "ganancia_pct": (ganancia / coste_g) if coste_g else None,
+                    "cambio_dia": round(var_dia, 2), "cambio_dia_pct": (var_dia / base_dia) if base_dia else None,
+                    "cambio_rango": round(var_rango, 2),
+                    "cambio_rango_pct": (var_rango / base_rango) if base_rango else None},
+        "ultima_tasacion": cfg.get("ultima_tasacion"), "tasando": TASA["activo"],
+    }
+
+
+def historial_pieza(pid):
+    with db() as con:
+        serie = rows(con.execute("SELECT fecha, valor_unit valor FROM cartera_diaria WHERE pieza_id=? "
+                                 "ORDER BY fecha", (pid,)))
+        cot = rows(con.execute("SELECT * FROM cotizaciones WHERE pieza_id=? ORDER BY fecha DESC LIMIT 30",
+                               (pid,)))
+    return {"serie": serie, "cotizaciones": cot}
+
+
+# ------------------------------------------------------------------ http
+class H(BaseHTTPRequestHandler):
+    server_version = "Garaje64/" + VERSION
+
+    def log_message(self, fmt, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False, default=str).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _file(self, path, ctype=None, cache=False):
+        if not os.path.isfile(path):
+            return self._json({"error": "no encontrado"}, 404)
+        if not ctype:
+            ext = path.rsplit(".", 1)[-1].lower()
+            ctype = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css",
+                     "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                     "webp": "image/webp", "svg": "image/svg+xml", "json": "application/json"
+                     }.get(ext, "application/octet-stream")
+        with open(path, "rb") as f:
+            b = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "max-age=86400" if cache else "no-cache")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 15 * 1024 * 1024:
+            raise ValueError("Petición demasiado grande")
+        raw = self.rfile.read(n) if n else b"{}"
+        return json.loads(raw.decode() or "{}")
+
+    def _route(self, metodo):
+        u = urllib.parse.urlparse(self.path)
+        qs = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
+        p = u.path.rstrip("/") or "/"
+        try:
+            r = self._dispatch(metodo, p, qs)
+            if metodo != "GET" and p.startswith("/api/piezas"):
+                foto_diaria()  # el gráfico de hoy refleja altas, bajas y cambios
+            return r
+        except ValueError as e:
+            return self._json({"error": str(e)}, 400)
+        except Exception as e:
+            traceback.print_exc()
+            return self._json({"error": "Error interno: " + repr(e)}, 500)
+
+    def do_GET(self):
+        self._route("GET")
+
+    def do_POST(self):
+        self._route("POST")
+
+    def do_PUT(self):
+        self._route("PUT")
+
+    def do_DELETE(self):
+        self._route("DELETE")
+
+    def _dispatch(self, m, p, qs):
+        # ---- estáticos
+        if m == "GET" and p in ("/", "/index.html"):
+            return self._file(os.path.join(STATIC, "index.html"))
+        if m == "GET" and p.startswith("/panel/"):
+            f = os.path.normpath(os.path.join(STATIC, p[len("/panel/"):]))
+            if f.startswith(STATIC):
+                return self._file(f, cache=True)
+        if m == "GET" and p.startswith("/fotos/"):
+            nombre = p[len("/fotos/"):]
+            if re.fullmatch(r"[0-9a-f]{32}\.\w+", nombre):
+                return self._file(os.path.join(PHOTOS, nombre), cache=True)
+            return self._json({"error": "no encontrado"}, 404)
+
+        # ---- api
+        if p == "/api/estado" and m == "GET":
+            cfg = load_config()
+            return self._json({"version": VERSION, "gemini": bool(cfg.get("gemini_api_key")),
+                               "moneda": cfg.get("moneda", "€")})
+
+        if p == "/api/piezas":
+            if m == "GET":
+                return self._json(listar_piezas(qs))
+            if m == "POST":
+                d = self._body()
+                foto = guardar_foto(d["foto_data"]) if d.get("foto_data") else None
+                datos = limpiar_pieza(d)
+                datos["foto"] = foto
+                datos["creado"] = datos["actualizado"] = time.time()
+                with _db_lock, db() as con:
+                    # si ya existe en garaje la misma pieza de catálogo, suma cantidad
+                    if datos.get("catalogo_id") and datos["estado"] == "garaje" and d.get("sumar", True):
+                        ya = con.execute("SELECT id FROM piezas WHERE catalogo_id=? AND estado='garaje'"
+                                         " AND ifnull(formato,'')=ifnull(?, '')",
+                                         (datos["catalogo_id"], datos.get("formato"))).fetchone()
+                        if ya:
+                            con.execute("UPDATE piezas SET cantidad=cantidad+?, actualizado=? WHERE id=?",
+                                        (datos.get("cantidad") or 1, time.time(), ya["id"]))
+                            if foto:
+                                borrar_foto(foto)
+                            return self._json({"id": ya["id"], "sumado": True})
+                    cols = ",".join(datos)
+                    cur = con.execute(f"INSERT INTO piezas ({cols}) VALUES ({','.join('?' * len(datos))})",
+                                      list(datos.values()))
+                return self._json({"id": cur.lastrowid})
+
+        mt = re.fullmatch(r"/api/piezas/(\d+)", p)
+        if mt:
+            pid = int(mt.group(1))
+            with db() as con:
+                actual = con.execute(SQL_PIEZA + " WHERE p.id=?", (pid,)).fetchone()
+            if not actual:
+                return self._json({"error": "no existe"}, 404)
+            if m == "GET":
+                return self._json(dict(actual))
+            if m == "PUT":
+                d = self._body()
+                datos = limpiar_pieza(d, parcial=True)
+                if "foto_data" in d:
+                    borrar_foto(actual["foto"])
+                    datos["foto"] = guardar_foto(d["foto_data"]) if d["foto_data"] else None
+                datos["actualizado"] = time.time()
+                with _db_lock, db() as con:
+                    con.execute(f"UPDATE piezas SET {', '.join(k + '=?' for k in datos)} WHERE id=?",
+                                list(datos.values()) + [pid])
+                return self._json({"ok": True})
+            if m == "DELETE":
+                with _db_lock, db() as con:
+                    con.execute("DELETE FROM piezas WHERE id=?", (pid,))
+                borrar_foto(actual["foto"])
+                return self._json({"ok": True})
+
+        if p == "/api/piezas/facetas" and m == "GET":
+            return self._json(facetas_piezas(qs.get("estado", "garaje")))
+
+        if p == "/api/catalogo":
+            if m == "GET":
+                return self._json(buscar_catalogo(qs))
+            if m == "POST":
+                d = self._body()
+                if not d.get("nombre") or not d.get("marca"):
+                    raise ValueError("Marca y nombre son obligatorios")
+                d["fuente"] = "manual"
+                d["anio"] = int(d["anio"]) if d.get("anio") else None
+                guardar_catalogo([d])
+                with db() as con:
+                    r = con.execute("SELECT id FROM catalogo WHERE marca=? AND nombre=? ORDER BY id DESC",
+                                    (d["marca"], d["nombre"])).fetchone()
+                return self._json({"id": r["id"] if r else None})
+        if p == "/api/catalogo/facetas" and m == "GET":
+            return self._json(facetas_catalogo(qs))
+
+        if p == "/api/importar":
+            if m == "POST":
+                if IMPORT["activo"]:
+                    raise ValueError("Ya hay una importación en marcha")
+                d = self._body()
+                anio = int(d["anio"]) if d.get("anio") else None
+                threading.Thread(target=importar, args=(d.get("marca"), anio), daemon=True).start()
+                return self._json({"ok": True})
+            return self._json(IMPORT)
+
+        if p == "/api/escanear" and m == "POST":
+            d = self._body()
+            mm = re.match(r"data:(image/[\w+]+);base64,(.*)$", d.get("foto_data", ""), re.S)
+            if not mm:
+                raise ValueError("Imagen no válida")
+            ident = gemini_identificar(mm.group(2), mm.group(1))
+            cands = candidatos_catalogo(ident.get("nombre"), ident.get("marca"), ident.get("anio"))
+            if len(cands) < 3:  # probar sin marca por si la IA la nombra distinto
+                extra = candidatos_catalogo(ident.get("nombre"), None, ident.get("anio"))
+                vistos = {c["id"] for c in cands}
+                cands += [c for c in extra if c["id"] not in vistos]
+            for alt in (ident.get("alternativas") or [])[:2]:
+                vistos = {c["id"] for c in cands}
+                cands += [c for c in candidatos_catalogo(alt, ident.get("marca"), None, 3) if c["id"] not in vistos]
+            return self._json({"identificado": ident, "candidatos": cands[:10]})
+
+        if p == "/api/cartera" and m == "GET":
+            return self._json(cartera(qs))
+
+        mh = re.fullmatch(r"/api/piezas/(\d+)/historial", p)
+        if mh and m == "GET":
+            return self._json(historial_pieza(int(mh.group(1))))
+
+        if p == "/api/tasar":
+            if m == "POST":
+                if TASA["activo"]:
+                    raise ValueError("Ya hay una tasación en marcha")
+                d = self._body()
+                solo = int(d["pieza_id"]) if d.get("pieza_id") else None
+                threading.Thread(target=tasar_todo, args=(solo,), daemon=True).start()
+                return self._json({"ok": True})
+            return self._json(TASA)
+
+        if p == "/api/tasar/probar" and m == "POST":
+            d = self._body()
+            if not d.get("nombre") and not d.get("busqueda"):
+                raise ValueError("Pon el nombre o una búsqueda")
+            return self._json(tasar_pieza(d, load_config()))
+
+        if p == "/api/stats" and m == "GET":
+            return self._json(stats())
+
+        if p == "/api/ajustes":
+            cfg = load_config()
+            if m == "GET":
+                k = cfg.get("gemini_api_key", "")
+                ec = cfg.get("ebay_cert_id", "")
+                return self._json({"gemini_api_key": ("••••" + k[-4:]) if k else "",
+                                   "ebay_cert_id": ("••••" + ec[-4:]) if ec else "",
+                                   "ebay_app_id": cfg.get("ebay_app_id", ""),
+                                   "tasacion_auto": cfg.get("tasacion_auto", True),
+                                   "hora_tasacion": cfg.get("hora_tasacion", "04:30"),
+                                   "fuentes_precio": cfg.get("fuentes_precio", []),
+                                   "suavizado": cfg.get("suavizado", 0.5),
+                                   "gemini_modelo": cfg.get("gemini_modelo"),
+                                   "moneda": cfg.get("moneda"), "fuentes": cfg.get("fuentes"),
+                                   "version": VERSION})
+            if m == "POST":
+                d = self._body()
+                if d.get("gemini_api_key") and not d["gemini_api_key"].startswith("••••"):
+                    cfg["gemini_api_key"] = d["gemini_api_key"].strip()
+                for k in ("gemini_modelo", "moneda", "hora_tasacion"):
+                    if d.get(k):
+                        cfg[k] = d[k].strip()
+                if d.get("ebay_cert_id") and not d["ebay_cert_id"].startswith("••••"):
+                    cfg["ebay_cert_id"] = d["ebay_cert_id"].strip()
+                if "ebay_app_id" in d:
+                    cfg["ebay_app_id"] = (d["ebay_app_id"] or "").strip()
+                if "tasacion_auto" in d:
+                    cfg["tasacion_auto"] = bool(d["tasacion_auto"])
+                if isinstance(d.get("fuentes_precio"), list):
+                    cfg["fuentes_precio"] = [f for f in d["fuentes_precio"] if f in FUENTES_PRECIO]
+                if d.get("suavizado") not in (None, ""):
+                    cfg["suavizado"] = min(0.95, max(0.0, float(str(d["suavizado"]).replace(",", "."))))
+                if isinstance(d.get("fuentes"), list):
+                    cfg["fuentes"] = d["fuentes"]
+                save_config(cfg)
+                return self._json({"ok": True})
+
+        if p == "/api/exportar" and m == "GET":
+            with db() as con:
+                data = {"piezas": rows(con.execute("SELECT * FROM piezas")),
+                        "catalogo_manual": rows(con.execute("SELECT * FROM catalogo WHERE fuente='manual'"))}
+            b = json.dumps(data, ensure_ascii=False, indent=1).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Disposition", "attachment; filename=garaje64-copia.json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
+
+        return self._json({"error": "ruta no encontrada"}, 404)
+
+
+def main():
+    cfg = load_config()
+    init_db()
+    puerto = int(os.environ.get("GARAJE64_PUERTO") or cfg.get("puerto", 8796))
+    threading.Thread(target=planificador, daemon=True).start()
+    srv = ThreadingHTTPServer(("0.0.0.0", puerto), H)
+    print(f"Garaje64 v{VERSION} escuchando en http://0.0.0.0:{puerto}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
