@@ -164,7 +164,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 
   <section id="v-escanear" class="hide">
     <h2>Escanear un coche</h2>
-    <p class="muted">Haz una foto al blister o al coche suelto. La IA lo identifica y lo busca en tu catálogo.</p>
+    <p class="muted">Haz una foto de frente al blister o a la caja, con el nombre del modelo bien visible. La IA lo identifica y lo busca en tu catálogo.</p>
     <div class="photo" id="scanFoto">Pulsa para hacer la foto</div>
     <input type="file" accept="image/*" capture="environment" id="scanInput" class="hide">
     <div id="scanRes"></div>
@@ -207,7 +207,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     </div>
     <div class="box">
       <b>Tasación diaria</b>
-      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (anuncios por nombre y por la foto de la pieza, y ventas cerradas; solo vendedores de la UE) y usa la mediana, donde cada venta real pesa el doble que un anuncio (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
+      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (por nombre, por la foto y ventas cerradas; en eBay solo vendedores de la UE). Descarta lotes, packs, coches sueltos y precios absurdos, y usa la mediana como valor de mercado; cada venta real pesa el doble que un anuncio.</p>
       <div class="two">
         <div><label>Automática</label><select id="aTasAuto"><option value="1">Sí</option><option value="0">No</option></select></div>
         <div><label>Hora</label><input id="aTasHora" type="time"></div>
@@ -282,7 +282,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <div><label>Color</label><input id="eColor"></div>
   </div>
   <div class="two">
-    <div><label>Formato</label><select id="eFormato"><option value="blister">En blister</option><option value="suelto">Suelto</option><option value="caja">En caja</option></select></div>
+    <div><label>Formato</label><select id="eFormato"><option value="blister">En blister</option><option value="caja">En caja</option></select></div>
     <div><label>Cantidad</label><input id="eCant" type="number" min="1"></div>
   </div>
   <label>Etiquetas (TH, STH, RLC, Premium…)</label><input id="eTags">
@@ -451,7 +451,7 @@ function abrirEditor(p,pre={}){
   const d=p||{estado:TAB==='wishlist'?'wishlist':'garaje',cantidad:1,formato:'blister',...pre};
   $('#eTitulo').textContent=p?'Editar pieza':'Nueva pieza';
   $('#eNombre').value=d.nombre||'';$('#eMarca').value=d.marca||'';$('#eAnio').value=d.anio||'';
-  $('#eSerie').value=d.serie||'';$('#eColor').value=d.color||'';$('#eFormato').value=d.formato||'blister';
+  $('#eSerie').value=d.serie||'';$('#eColor').value=d.color||'';$('#eFormato').value=d.formato==='caja'?'caja':'blister';
   $('#eCant').value=d.cantidad||1;$('#eTags').value=Array.isArray(d.etiquetas)?d.etiquetas.join(', '):(d.etiquetas||'');
   $('#ePagado').value=d.precio_pagado??'';$('#eValor').value=d.valor_estimado??'';
   $('#eVenta').value=d.en_venta?'1':'0';$('#eTasar').value=(d.tasar===0||d.tasar==='0')?'0':'1';$('#eBusq').value=d.busqueda||'';$('#eProbarRes').innerHTML='';$('#eMercado').textContent=d.valor_mercado!=null?`Mercado: ${money(d.valor_mercado)}`:'';$('#ePVenta').value=d.precio_venta??'';$('#eNotas').value=d.notas||'';

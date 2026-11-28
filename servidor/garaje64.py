@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -42,7 +42,8 @@ DEFAULT_CONFIG = {
     "hora_tasacion": "04:30",
     "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_vendidos", "ebay_imagen"],
     "catalogo_wikis": False,   # False = el catálogo solo tiene los modelos que subes tú
-    "peso_vendidos": 2,        # una venta cerrada cuenta como N anuncios
+    "peso_vendidos": 2,
+    "solo_embalado": True,     # descarta anuncios de coches sueltos al tasar        # una venta cerrada cuenta como N anuncios
     "ebay_app_id": "",
     "ebay_cert_id": "",
     "suavizado": 0.5,          # 0 = precio del día tal cual; 0.8 = muy estable
@@ -395,10 +396,12 @@ def guardar_catalogo(lista):
 # ---------------------------------------------------------------- escáner
 PROMPT_SCAN = """Eres un experto en coches de colección diecast a escala 1:64
 (Hot Wheels, Matchbox, Majorette, Mini GT, Tarmac Works, Kaido House, Pop Race, BBR...).
-Identifica el coche de la foto (puede estar en blister o suelto). Lee el texto del
-blister si se ve. Responde SOLO con JSON con estas claves:
+Identifica el coche de la foto. Siempre está en su embalaje: blister (carta) o caja.
+Lee con atención el texto impreso: nombre del modelo, marca, serie, número de la serie
+(p.ej. 3/10), año y número de colección o referencia si aparecen. Usa la forma y el color
+del coche solo para confirmar o desempatar. Responde SOLO con JSON con estas claves:
 {"marca": str, "nombre": str (nombre del casting/modelo tal y como lo usa la marca),
- "serie": str, "anio": int|null, "color": str, "formato": "blister"|"suelto"|"caja",
+ "serie": str, "anio": int|null, "color": str, "formato": "blister"|"caja",
  "etiquetas": [str] (p.ej. "Treasure Hunt", "Super Treasure Hunt", "RLC", "Premium"),
  "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
 
@@ -973,6 +976,9 @@ FUENTES_PRECIO = {"wallapop": precios_wallapop, "vinted": precios_vinted, "ebay"
 RUIDO = re.compile(r"\b(lote|lot|pack|bundle|set de|coleccion completa|\d{1,3} ?(coches|cars|unidades|uds)"
                    r"|x ?\d{1,2}|caja vac\w*|solo caja|custom|repuesto|ruedas?|pegatinas?|vitrina|expositor)\b",
                    re.I)
+SUELTO = re.compile(r"\b(suelt[oa]s?|loose|unboxed|sin (?:blister|blíster|caja|carta|cart[oó]n|embalaje|packaging)"
+                    r"|out of (?:box|package|blister)|no (?:box|package|blister)|ohne (?:ovp|blister|karton|verpackung)"
+                    r"|lose|sans (?:boite|boîte|blister)|sfus[oi]|senza (?:scatola|blister))\b", re.I)
 VARIANTE = re.compile(r"\b(sth|\$th|super ?treasure|treasure ?hunt|t ?hunt|rlc|chase|zamac)\b", re.I)
 STOP = {"the", "and", "con", "del", "los", "las", "hot", "wheels", "matchbox", "diecast", "escala", "164"}
 
@@ -988,7 +994,7 @@ def consulta_auto(p):
     return re.sub(r"\s+", " ", q).strip()
 
 
-def relevantes(items, referencia, marca, umbral=0.6):
+def relevantes(items, referencia, marca, umbral=0.6, solo_embalado=True):
     marca_w = set(normal(marca).split())
     toks = [w for w in normal(referencia).split() if len(w) > 1 and w not in marca_w and w not in STOP]
     necesarios = max(1, math.ceil(len(toks) * umbral))
@@ -997,6 +1003,8 @@ def relevantes(items, referencia, marca, umbral=0.6):
     for it in items:
         if RUIDO.search(it["titulo"]):
             continue
+        if solo_embalado and SUELTO.search(it["titulo"]):
+            continue  # coche suelto: vale menos que en blister o caja
         # las variantes caras (TH, STH, RLC...) solo cuentan si la pieza lo es
         variante = VARIANTE.search(it["titulo"])
         if variante and not VARIANTE.search(ref):
@@ -1041,7 +1049,8 @@ def tasar_pieza(p, cfg):
             errores.append(f"{f}: {e}")
             lst = []
         # a los de imagen se les exige menos título (la foto ya filtra), pero algo sí: devuelve coches parecidos
-        lst = relevantes(lst, q, p.get("marca") or "", 0.4 if f == "ebay_imagen" else 0.6)
+        lst = relevantes(lst, q, p.get("marca") or "", 0.4 if f == "ebay_imagen" else 0.6,
+                         cfg.get("solo_embalado", True))
         lst = [i for i in lst if not i.get("id") or i["id"] not in vistos]
         vistos.update(i["id"] for i in lst if i.get("id"))
         por_fuente[f] = len(lst)
@@ -1675,6 +1684,8 @@ class H(BaseHTTPRequestHandler):
             if not mm:
                 raise ValueError("Imagen no válida")
             ident = gemini_identificar(mm.group(2), mm.group(1))
+            if ident.get("formato") not in ("blister", "caja"):
+                ident["formato"] = "blister"
             cands = candidatos_catalogo(ident.get("nombre"), ident.get("marca"), ident.get("anio"))
             if len(cands) < 3:  # probar sin marca por si la IA la nombra distinto
                 extra = candidatos_catalogo(ident.get("nombre"), None, ident.get("anio"))

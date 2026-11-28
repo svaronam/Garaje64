@@ -17,7 +17,7 @@ Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini
 - **Datos**: SQLite con la colección, el catálogo, las cotizaciones y una foto diaria de la cartera (base del histórico).
 
 ## Qué hace
-- **Garaje**: tu colección con foto, marca, año, serie, color, formato (blister/suelto/caja), cantidad, etiquetas (TH, STH, RLC, Premium, Elite 64…), precio pagado y valor estimado. Filtros por marca, año, serie y etiqueta; vista cuadrícula o lista.
+- **Garaje**: tu colección con foto, marca, año, serie, color, formato (blister o caja), cantidad, etiquetas (TH, STH, RLC, Premium, Elite 64…), precio pagado y valor estimado. Filtros por marca, año, serie y etiqueta; vista cuadrícula o lista.
 - **Wishlist**: lo que te falta, con botón «¡Lo tengo!» para pasarlo al garaje. Se comparte como imagen o texto (WhatsApp, etc.).
 - **Catálogo propio**: solo los modelos que subes tú. Cada coche que añades al garaje o a la wishlist (a mano o con el escáner) entra en tu catálogo con su foto, y también puedes crear modelos con «+ Modelo nuevo». Cada modelo indica si ya lo tienes (y cuántos) o si está en tu wishlist. La importación desde las wikis de Hot Wheels y Matchbox está desactivada (`catalogo_wikis` en `config.json`).
 - **Escáner**: foto → Gemini identifica el coche (de cualquier marca) → te propone coincidencias de tu catálogo para añadirlo con un toque, o lo añades tal cual y queda guardado.
@@ -32,7 +32,7 @@ Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini
 - Cada día, a la hora de Ajustes (04:30 por defecto), el servidor busca cada pieza en **Wallapop**, **Vinted** y **eBay**. Vinted se consulta como visitante anónimo, sin usar ninguna cuenta.
 - De eBay usa tres cosas, siempre solo de vendedores de la Unión Europea: los **anuncios en venta** buscados por nombre y **por la foto de la pieza** (API oficial; la búsqueda por imagen encuentra anuncios con títulos malos y aun así exige que el título se parezca al modelo), y las **ventas cerradas** de los últimos ~90 días (búsqueda «Artículos vendidos» de ebay.es, ya que la API pública no las da).
 - Una venta cerrada pesa el doble que un anuncio en la mediana (`peso_vendidos` en `config.json`), porque es lo que alguien pagó de verdad.
-- Descarta lotes, packs, piezas sueltas de repuesto y precios fuera de lo normal. Si la pieza no es TH, STH o RLC, ignora esos anuncios (y al revés).
+- Descarta lotes, packs, piezas de repuesto, **coches sueltos** («suelto», «loose», «sin blister», «ohne OVP», «sfuso»…; la colección es solo en blister o caja, `solo_embalado` en `config.json`) y precios fuera de lo normal. Si la pieza no es TH, STH o RLC, ignora esos anuncios (y al revés).
 - Toma la mediana y la suaviza con el valor anterior (ajustable) para que un día raro no dispare el gráfico.
 - Cada día guarda una foto de la colección, así que el histórico se mantiene aunque vendas o borres piezas. Las altas no cuentan como subida: la variación compara el valor de cada pieza consigo misma.
 - Por pieza: «Tasar a diario: No» usa tu valor estimado fijo; «Búsqueda para tasar» sirve para afinar la búsqueda si la automática encuentra cosas que no son (pruébala con «Probar tasación»).
