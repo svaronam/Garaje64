@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -35,7 +35,7 @@ UA = "Garaje64/0.1 (coleccion personal; python-urllib)"
 DEFAULT_CONFIG = {
     "puerto": 8796,
     "gemini_api_key": "",
-    "gemini_modelo": "gemini-2.5-flash",
+    "gemini_modelo": "gemini-3.8-flash",
     "moneda": "€",
     # Tasación diaria (cartera)
     "tasacion_auto": True,
@@ -406,12 +406,12 @@ del coche solo para confirmar o desempatar. Responde SOLO con JSON con estas cla
  "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
 
 
-def gemini_identificar(img_b64, mime):
+def gemini_identificar(img_b64, mime, _reintento=True):
     cfg = load_config()
     key = cfg.get("gemini_api_key", "").strip()
     if not key:
         raise ValueError("Falta la API key de Gemini (pestaña Ajustes)")
-    modelo = cfg.get("gemini_modelo") or "gemini-2.5-flash"
+    modelo = cfg.get("gemini_modelo") or DEFAULT_CONFIG["gemini_modelo"]
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{modelo}:generateContent")
     body = {
@@ -428,7 +428,16 @@ def gemini_identificar(img_b64, mime):
         with urllib.request.urlopen(req, timeout=60) as r:
             js = json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        raise ValueError(f"Gemini respondió {e.code}: {e.read().decode()[:300]}")
+        cuerpo = e.read().decode(errors="replace")
+        # modelo retirado: Google indica cuál usar; se cambia solo y se reintenta una vez
+        m = re.search(r"use (?:models/)?(gemini-[\w.\-]+)", cuerpo) if e.code in (400, 404) else None
+        if m and _reintento and m.group(1).rstrip(".") != modelo:
+            cfg = load_config()
+            cfg["gemini_modelo"] = m.group(1).rstrip(".")
+            save_config(cfg)
+            print(f"[gemini] modelo {modelo} retirado; paso a {cfg['gemini_modelo']}", flush=True)
+            return gemini_identificar(img_b64, mime, _reintento=False)
+        raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
     texto = js["candidates"][0]["content"]["parts"][0]["text"]
     texto = re.sub(r"^```(json)?|```$", "", texto.strip()).strip()
     return json.loads(texto)
