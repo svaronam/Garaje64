@@ -1,6 +1,6 @@
 # Garaje64
 
-Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini GT, Kaido House, Pop Race, Tarmac Works…) autoalojado en una Raspberry Pi, con app Android. Catálogo importado de las wikis, escáner por foto con IA y la colección tasada a diario como una cartera de acciones con precios de Wallapop, Vinted y eBay (anuncios y ventas cerradas en la UE).
+Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini GT, Kaido House, Pop Race, Tarmac Works…) autoalojado en una Raspberry Pi, con app Android. Catálogo propio, escáner por foto con IA y la colección tasada a diario como una cartera de acciones con precios de Wallapop, Vinted y eBay (anuncios por nombre y por imagen, y ventas cerradas en la UE).
 
 <p>
 <img src="docs/garaje64-cartera.webp" width="200" alt="Cartera: valor de la colección y gráfico de 3 meses">
