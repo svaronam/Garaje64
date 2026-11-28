@@ -164,7 +164,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 
   <section id="v-escanear" class="hide">
     <h2>Escanear un coche</h2>
-    <p class="muted">Haz una foto al blister o al coche suelto. La IA lo identifica y lo busca en el catálogo.</p>
+    <p class="muted">Haz una foto al blister o al coche suelto. La IA lo identifica y lo busca en tu catálogo.</p>
     <div class="photo" id="scanFoto">Pulsa para hacer la foto</div>
     <input type="file" accept="image/*" capture="environment" id="scanInput" class="hide">
     <div id="scanRes"></div>
@@ -207,13 +207,13 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     </div>
     <div class="box">
       <b>Tasación diaria</b>
-      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (anuncios y ventas cerradas, solo vendedores de la UE) y usa la mediana, donde cada venta real pesa el doble que un anuncio (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
+      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (anuncios por nombre y por la foto de la pieza, y ventas cerradas; solo vendedores de la UE) y usa la mediana, donde cada venta real pesa el doble que un anuncio (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
       <div class="two">
         <div><label>Automática</label><select id="aTasAuto"><option value="1">Sí</option><option value="0">No</option></select></div>
         <div><label>Hora</label><input id="aTasHora" type="time"></div>
       </div>
       <label>Fuentes</label>
-      <div class="row" style="gap:10px 18px"><label class="ck"><input type="checkbox" id="aFW"> Wallapop</label><label class="ck"><input type="checkbox" id="aFV"> Vinted</label><label class="ck"><input type="checkbox" id="aFE"> eBay en venta (UE)</label><label class="ck"><input type="checkbox" id="aFS"> eBay vendidos (UE)</label></div>
+      <div class="row" style="gap:10px 18px"><label class="ck"><input type="checkbox" id="aFW"> Wallapop</label><label class="ck"><input type="checkbox" id="aFV"> Vinted</label><label class="ck"><input type="checkbox" id="aFE"> eBay en venta (UE)</label><label class="ck"><input type="checkbox" id="aFS"> eBay vendidos (UE)</label><label class="ck"><input type="checkbox" id="aFI"> eBay por imagen (UE)</label></div>
       <div class="two">
         <div><label>eBay App ID</label><input id="aEbayId" autocomplete="off"></div>
         <div><label>eBay Cert ID</label><input id="aEbayCert" autocomplete="off"></div>
@@ -221,7 +221,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
       <label>Suavizado (0 = precio del día tal cual · 0,8 = muy estable)</label><input id="aSuav" inputmode="decimal">
       <div style="margin-top:12px"><button class="btn p" id="bGuardar2">Guardar</button></div>
     </div>
-    <div class="box">
+    <div class="box" id="boxCat">
       <b>Catálogo</b>
       <p class="muted">Importa las listas por año desde las wikis (Hot Wheels Wiki, Matchbox Wiki). La primera vez tarda unos minutos. Puedes repetirlo cuando quieras: solo añade lo nuevo.</p>
       <div class="two">
@@ -231,13 +231,18 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
       <div style="margin-top:10px"><button class="btn p" id="bImportar">Importar / actualizar</button></div>
       <pre class="log hide" id="iLog"></pre>
     </div>
+    <div class="box hide" id="boxImportados">
+      <b>Modelos importados</b>
+      <p class="muted" id="txtImportados"></p>
+      <button class="btn bad" id="bBorrarImp">Borrar modelos importados</button>
+    </div>
     <div class="box">
       <b>Exportar</b>
       <p class="muted">Excel completo, una tabla en CSV o la copia de seguridad en JSON.</p>
       <button class="btn p" id="bExcel2">Exportar…</button>
     </div>
     <div class="box hide" id="boxApp"><b>App</b><p class="muted">Cambia la dirección del servidor (casa o Tailscale).</p><button class="btn" onclick="Android.cambiarServidor()">Cambiar servidor</button></div>
-    <p class="muted">Datos de catálogo de Hot Wheels Wiki y Matchbox Wiki (Fandom, licencia CC BY-SA).</p>
+    <p class="muted hide" id="txtWikis">Datos de catálogo de Hot Wheels Wiki y Matchbox Wiki (Fandom, licencia CC BY-SA).</p>
   </section>
 </main>
 
@@ -506,7 +511,7 @@ async function cargarCatalogo(reset){
   CAT=CAT.concat(r); catOff+=r.length;
   $('#bMas').classList.toggle('hide',r.length<60);
   $('#ccuenta').textContent=CAT.length?`${CAT.length}${r.length<60?'':'+'} resultados`:'';
-  if(!CAT.length){$('#catalogo').innerHTML=`<div class="empty" style="grid-column:1/-1">Sin resultados.<br>Si el catálogo está vacío, impórtalo en Más → Ajustes.<br>También puedes crear el modelo a mano.</div>`;return}
+  if(!CAT.length){$('#catalogo').innerHTML=`<div class="empty" style="grid-column:1/-1">Aún no hay modelos aquí.<br>Los coches que añades al garaje o a la wishlist (a mano o con el escáner) aparecen en tu catálogo con su foto.<br>También puedes crear uno con «+ Modelo nuevo».</div>`;return}
   $('#catalogo').innerHTML=CAT.map(tarjetaCat).join('');
   enganchaCat($('#catalogo'));
 }
@@ -540,8 +545,8 @@ $('#scanInput').onchange=async e=>{
       <div class="muted">${esc([i.marca,i.anio,i.serie,i.color].filter(Boolean).join(' · '))}${(i.etiquetas||[]).length?' · '+esc(i.etiquetas.join(', ')):''}</div>
       ${(i.alternativas||[]).length?`<div class="muted" style="margin-top:4px">También podría ser: ${esc(i.alternativas.join(', '))}</div>`:''}
       <div class="row" style="margin-top:10px"><button class="btn p" id="sAdd">Añadir tal cual</button><button class="btn" id="sWish">A la wishlist</button></div></div>
-      <h2>Coincidencias en el catálogo</h2>
-      ${SCAN_CANDS.length?'<div class="grid" id="scanCands">'+SCAN_CANDS.map(c=>tarjetaCat(c)).join('')+'</div>':'<p class="muted">No hay coincidencias. Añádelo tal cual o importa el catálogo en Ajustes.</p>'}`;
+      <h2>Coincidencias en tu catálogo</h2>
+      ${SCAN_CANDS.length?'<div class="grid" id="scanCands">'+SCAN_CANDS.map(c=>tarjetaCat(c)).join('')+'</div>':'<p class="muted">No está en tu catálogo todavía. Añádelo tal cual y quedará guardado para la próxima vez.</p>'}`;
     $('#sAdd').onclick=()=>abrirEditor(null,{...pre,estado:'garaje'});
     $('#sWish').onclick=()=>abrirEditor(null,{...pre,estado:'wishlist'});
     if(SCAN_CANDS.length){const g=$('#scanCands');
@@ -682,16 +687,19 @@ async function pollTasar(forzar){
 }
 /* probar tasación desde el editor */
 $('#eProbar').onclick=async()=>{
-  const b={nombre:$('#eNombre').value,marca:$('#eMarca').value,etiquetas:$('#eTags').value,busqueda:$('#eBusq').value};
+  const b={nombre:$('#eNombre').value,marca:$('#eMarca').value,etiquetas:$('#eTags').value,busqueda:$('#eBusq').value,pieza_id:EDIT?EDIT.id:null};
   $('#eProbarRes').innerHTML='<div class="spin" style="width:24px;height:24px;margin:10px auto"></div>';
   try{const r=await api('/api/tasar/probar',{method:'POST',body:b}),s=r.resumen;
     $('#eProbarRes').innerHTML=`<div class="box" style="margin-top:8px">
       <div class="muted">Búsqueda: “${esc(r.consulta)}” · ${esc(Object.entries(r.por_fuente).map(([k,v])=>k+' '+v).join(' · '))}</div>
       ${s?`<div style="font-size:18px;font-weight:800;margin:4px 0">${money(s.mediana)} <span class="muted" style="font-weight:500;font-size:13px">mediana de ${s.muestras}${s.vendidos?` (${s.vendidos} vendidos)`:''} · ${money(s.minimo)}–${money(s.maximo)}</span></div>`:'<div style="margin:4px 0">Sin anuncios suficientes. Prueba con otra búsqueda.</div>'}
       ${r.errores.length?`<div style="color:var(--warn);font-size:12px">${esc(r.errores.join(' · '))}</div>`:''}
-      <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente==='ebay_vendidos'?'<b style="color:var(--ok)">vendido</b> eBay':m.fuente}</span></div>`).join('')}</div></div>`;
+      <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente==='ebay_vendidos'?'<b style="color:var(--ok)">vendido</b> eBay':m.fuente==='ebay_imagen'?'eBay (imagen)':m.fuente}</span></div>`).join('')}</div></div>`;
   }catch(e){$('#eProbarRes').innerHTML=`<div class="muted" style="color:var(--bad);margin-top:6px">${esc(e.message)}</div>`}
 };
+
+$('#bBorrarImp').onclick=async()=>{if(!confirm('¿Borrar los modelos importados de las wikis? Tus piezas se mantienen.'))return;
+  try{const r=await api('/api/catalogo/importados',{method:'DELETE'});toast(`Borrados ${r.borrados} modelos`);cargarAjustes()}catch(e){toast(e.message)}};
 
 /* ---------- exportar ---------- */
 async function descargar(url,nombre){
@@ -715,12 +723,12 @@ $('#xJson').onclick=()=>{$('#mExport').classList.remove('on');descargar('/api/ex
 
 /* ---------- ajustes e importación ---------- */
 async function cargarAjustes(){
-  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aFS').checked=(a.fuentes_precio||[]).includes('ebay_vendidos');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');
+  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aFS').checked=(a.fuentes_precio||[]).includes('ebay_vendidos');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');$('#aFI').checked=(a.fuentes_precio||[]).includes('ebay_imagen');$('#boxCat').classList.toggle('hide',!a.catalogo_wikis);$('#txtWikis').classList.toggle('hide',!a.catalogo_wikis);$('#boxImportados').classList.toggle('hide',!a.importados||a.catalogo_wikis);$('#txtImportados').textContent=`Tu catálogo tiene ${a.importados} modelos importados de las wikis. Bórralos para quedarte solo con los que subes tú; tus piezas no se tocan.`;
     $('#iMarca').innerHTML='<option value="">Todas las fuentes</option>'+(a.fuentes||[]).map(f=>`<option>${esc(f.marca)}</option>`).join('');}catch(e){toast(e.message)}
   pollImport();
 }
 $('#bGuardar2').onclick=()=>$('#bGuardar').click();
-$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay',$('#aFS').checked&&'ebay_vendidos'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
+$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay',$('#aFS').checked&&'ebay_vendidos',$('#aFI').checked&&'ebay_imagen'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
 $('#bImportar').onclick=async()=>{try{await api('/api/importar',{method:'POST',body:{marca:$('#iMarca').value,anio:$('#iAnio').value}});toast('Importación iniciada');setTimeout(pollImport,800)}catch(e){toast(e.message)}};
 async function pollImport(){
   let s; try{s=await api('/api/importar')}catch(e){return}

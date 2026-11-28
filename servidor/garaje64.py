@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -40,7 +40,8 @@ DEFAULT_CONFIG = {
     # Tasación diaria (cartera)
     "tasacion_auto": True,
     "hora_tasacion": "04:30",
-    "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_vendidos"],
+    "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_vendidos", "ebay_imagen"],
+    "catalogo_wikis": False,   # False = el catálogo solo tiene los modelos que subes tú
     "peso_vendidos": 2,        # una venta cerrada cuenta como N anuncios
     "ebay_app_id": "",
     "ebay_cert_id": "",
@@ -48,6 +49,7 @@ DEFAULT_CONFIG = {
     "pausa_tasacion": 4,       # segundos entre búsquedas
     "ubicacion": [40.4168, -3.7038],
     "ultima_tasacion": "",
+    "config_version": 2,
     # Fuentes del catálogo: wikis MediaWiki con listas por año.
     # {anio} se sustituye por cada año del rango.
     "fuentes": [
@@ -69,9 +71,18 @@ def load_config():
         if os.path.exists(CONFIG_PATH):
             try:
                 with open(CONFIG_PATH, encoding="utf-8") as f:
-                    cfg.update(json.load(f))
+                    guardada = json.load(f)
+                cfg.update(guardada)
             except Exception:
                 traceback.print_exc()
+                guardada = {"config_version": 2}
+            if int(guardada.get("config_version", 1)) < 2:  # v0.2.5: añade la búsqueda por imagen de eBay
+                fp = cfg.get("fuentes_precio") or []
+                if "ebay" in fp and "ebay_imagen" not in fp:
+                    fp.append("ebay_imagen")
+                cfg["fuentes_precio"], cfg["config_version"] = fp, 2
+                with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=2)
         else:
             with open(CONFIG_PATH, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -449,6 +460,24 @@ def candidatos_catalogo(nombre, marca=None, anio=None, limite=8):
     return marcar_poseidos(lista[:limite])
 
 
+def modelo_propio(con, d, foto=None):
+    """Busca el modelo en tu catálogo o lo crea; devuelve su id. (con ya tiene el lock)"""
+    marca, nombre = (d.get("marca") or "").strip(), (d.get("nombre") or "").strip()
+    anio, serie = d.get("anio"), (d.get("serie") or "").strip()
+    r = con.execute("SELECT id, imagen FROM catalogo WHERE lower(marca)=lower(?) AND lower(nombre)=lower(?) "
+                    "AND ifnull(anio,0)=ifnull(?,0) AND lower(ifnull(serie,''))=lower(?) LIMIT 1",
+                    (marca, nombre, anio, serie)).fetchone()
+    if r:
+        if foto and not r["imagen"]:
+            con.execute("UPDATE catalogo SET imagen=? WHERE id=?", ("/fotos/" + foto, r["id"]))
+        return r["id"]
+    cur = con.execute("""INSERT INTO catalogo (marca,anio,toy,col,nombre,serie,serie_num,color,imagen,fuente,creado)
+                         VALUES (?,?,'','',?,?,'',?,?,'manual',?)""",
+                      (marca, anio, nombre, serie, d.get("color") or "", ("/fotos/" + foto) if foto else "",
+                       time.time()))
+    return cur.lastrowid
+
+
 def marcar_poseidos(lista):
     if not lista:
         return lista
@@ -741,7 +770,7 @@ def precios_ebay(q, cfg):
         if pr.get("currency") == "EUR":
             try:
                 out.append({"precio": float(pr["value"]), "titulo": it.get("title", ""),
-                            "fuente": "ebay", "url": it.get("itemWebUrl")})
+                            "fuente": "ebay", "url": it.get("itemWebUrl"), "id": it.get("itemId")})
             except (KeyError, TypeError, ValueError):
                 pass
     return out
@@ -885,8 +914,62 @@ def precios_ebay_vendidos(q, cfg):
     return _items_ebay_vendidos(html)
 
 
+def imagen_pieza(p):
+    """Bytes de la foto de la pieza: la tuya o, si no, la de su modelo en el catálogo."""
+    if p.get("foto"):
+        ruta = os.path.join(PHOTOS, p["foto"])
+        if os.path.isfile(ruta):
+            with open(ruta, "rb") as fh:
+                return fh.read()
+    url = p.get("cat_imagen")
+    if not url and p.get("catalogo_id"):
+        with db() as con:
+            r = con.execute("SELECT imagen FROM catalogo WHERE id=?", (p["catalogo_id"],)).fetchone()
+        url = r["imagen"] if r else None
+    if url and url.startswith("/fotos/"):
+        ruta = os.path.join(PHOTOS, url[len("/fotos/"):])
+        if os.path.isfile(ruta):
+            with open(ruta, "rb") as fh:
+                return fh.read()
+    elif url and url.startswith("http"):
+        req = urllib.request.Request(url, headers={"User-Agent": UA_WEB})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read(6 * 1024 * 1024)
+    return None
+
+
+def precios_ebay_imagen(q, cfg, p=None):
+    """Búsqueda por imagen de la API de eBay (anuncios activos, vendedores de la UE)."""
+    if not p or not (cfg.get("ebay_app_id") and cfg.get("ebay_cert_id")):
+        return []
+    img = imagen_pieza(p)
+    if not img:
+        return []
+    params = {"limit": "50",
+              "filter": "buyingOptions:{FIXED_PRICE},priceCurrency:EUR,deliveryCountry:ES"}
+    req = urllib.request.Request(
+        "https://api.ebay.com/buy/browse/v1/item_summary/search_by_image?" + urllib.parse.urlencode(params),
+        data=json.dumps({"image": base64.b64encode(img).decode()}).encode(), method="POST",
+        headers={"Authorization": "Bearer " + ebay_token(cfg), "X-EBAY-C-MARKETPLACE-ID": "EBAY_ES",
+                 "Content-Type": "application/json", "Accept-Language": "es-ES", "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        js = json.loads(r.read().decode())
+    out = []
+    for it in js.get("itemSummaries") or []:
+        pr = it.get("price") or {}
+        pais = ((it.get("itemLocation") or {}).get("country") or "").upper()
+        if pais not in PAISES_UE or pr.get("currency") != "EUR":
+            continue
+        try:
+            out.append({"precio": float(pr["value"]), "titulo": it.get("title", ""), "fuente": "ebay_imagen",
+                        "url": it.get("itemWebUrl"), "id": it.get("itemId")})
+        except (KeyError, TypeError, ValueError):
+            pass
+    return out
+
+
 FUENTES_PRECIO = {"wallapop": precios_wallapop, "vinted": precios_vinted, "ebay": precios_ebay,
-                  "ebay_vendidos": precios_ebay_vendidos}
+                  "ebay_vendidos": precios_ebay_vendidos, "ebay_imagen": precios_ebay_imagen}
 RUIDO = re.compile(r"\b(lote|lot|pack|bundle|set de|coleccion completa|\d{1,3} ?(coches|cars|unidades|uds)"
                    r"|x ?\d{1,2}|caja vac\w*|solo caja|custom|repuesto|ruedas?|pegatinas?|vitrina|expositor)\b",
                    re.I)
@@ -905,10 +988,10 @@ def consulta_auto(p):
     return re.sub(r"\s+", " ", q).strip()
 
 
-def relevantes(items, referencia, marca):
+def relevantes(items, referencia, marca, umbral=0.6):
     marca_w = set(normal(marca).split())
     toks = [w for w in normal(referencia).split() if len(w) > 1 and w not in marca_w and w not in STOP]
-    necesarios = max(1, math.ceil(len(toks) * 0.6))
+    necesarios = max(1, math.ceil(len(toks) * umbral))
     ref = normal(referencia)
     ok = []
     for it in items:
@@ -947,17 +1030,20 @@ def tasar_pieza(p, cfg):
     """Busca la pieza en las fuentes y devuelve el resumen de precios (no guarda nada)."""
     personal = (p.get("busqueda") or "").strip()
     q = personal or consulta_auto(p)
-    items, por_fuente, errores = [], {}, []
+    items, por_fuente, errores, vistos = [], {}, [], set()
     for f in cfg.get("fuentes_precio") or []:
         fn = FUENTES_PRECIO.get(f)
         if not fn:
             continue
         try:
-            lst = fn(q, cfg)
+            lst = fn(q, cfg, p) if f == "ebay_imagen" else fn(q, cfg)
         except Exception as e:
             errores.append(f"{f}: {e}")
             lst = []
-        lst = relevantes(lst, q, p.get("marca") or "")
+        # a los de imagen se les exige menos título (la foto ya filtra), pero algo sí: devuelve coches parecidos
+        lst = relevantes(lst, q, p.get("marca") or "", 0.4 if f == "ebay_imagen" else 0.6)
+        lst = [i for i in lst if not i.get("id") or i["id"] not in vistos]
+        vistos.update(i["id"] for i in lst if i.get("id"))
         por_fuente[f] = len(lst)
         items += lst
     res = resumen_precios(items, cfg.get("peso_vendidos", 2))
@@ -1006,7 +1092,8 @@ def tasar_todo(solo_id=None):
             log_tasa("No hay fuentes de precio activadas (Ajustes)")
         cache = {}
         for n, p in enumerate(ps):
-            clave = ((p.get("busqueda") or "").strip() or consulta_auto(p)).lower()
+            clave = (((p.get("busqueda") or "").strip() or consulta_auto(p)).lower(),
+                     p.get("foto") or p.get("catalogo_id"))
             if clave not in cache:
                 if n:
                     time.sleep(float(cfg.get("pausa_tasacion", 4)))
@@ -1330,12 +1417,13 @@ def informe_hojas():
         ("Peso de una venta cerrada", cfg.get("peso_vendidos", 2), "Cuántos anuncios vale una venta real en la mediana"),
         ("Suavizado", cfg.get("suavizado", 0.5), "0 = precio del día tal cual; 0,8 = muy estable"),
         ("Pausa entre búsquedas (s)", cfg.get("pausa_tasacion", 4), "Para no saturar las webs"),
-        ("Filtro eBay", "Solo vendedores de la UE", "Anuncios y ventas cerradas"),
+        ("Filtro eBay", "Solo vendedores de la UE", "Anuncios por nombre, por imagen y ventas cerradas"),
         ("Gemini configurado", bool(cfg.get("gemini_api_key")), "API key para el escáner (no se exporta)"),
         ("Modelo de Gemini", cfg.get("gemini_modelo"), "Modelo usado por el escáner"),
         ("eBay App ID configurado", bool(cfg.get("ebay_app_id")), "Para los anuncios de eBay (no se exporta)"),
         ("eBay Cert ID configurado", bool(cfg.get("ebay_cert_id")), "Para los anuncios de eBay (no se exporta)"),
-        ("Fuentes del catálogo", fu_cat, "Wikis y años que se importan"),
+        ("Catálogo", fu_cat if cfg.get("catalogo_wikis") else "Solo modelos propios",
+         "Los modelos que subes tú (las wikis están desactivadas)" if not cfg.get("catalogo_wikis") else "Wikis y años que se importan"),
         ("Modelos en el catálogo", n_cat, "Modelos disponibles para buscar"),
         ("Última tasación", cfg.get("ultima_tasacion") or "Nunca", "Último día que se tasó toda la colección"),
         ("Puerto", cfg.get("puerto", 8796), "Puerto del panel web"),
@@ -1491,6 +1579,8 @@ class H(BaseHTTPRequestHandler):
                 datos["foto"] = foto
                 datos["creado"] = datos["actualizado"] = time.time()
                 with _db_lock, db() as con:
+                    if not datos.get("catalogo_id"):
+                        datos["catalogo_id"] = modelo_propio(con, datos, foto)
                     # si ya existe en garaje la misma pieza de catálogo, suma cantidad
                     if datos.get("catalogo_id") and datos["estado"] == "garaje" and d.get("sumar", True):
                         ya = con.execute("SELECT id FROM piezas WHERE catalogo_id=? AND estado='garaje'"
@@ -1530,6 +1620,8 @@ class H(BaseHTTPRequestHandler):
             if m == "DELETE":
                 with _db_lock, db() as con:
                     con.execute("DELETE FROM piezas WHERE id=?", (pid,))
+                    if actual["foto"]:  # el modelo del catálogo no debe quedarse con una foto borrada
+                        con.execute("UPDATE catalogo SET imagen='' WHERE imagen=?", ("/fotos/" + actual["foto"],))
                 borrar_foto(actual["foto"])
                 return self._json({"ok": True})
 
@@ -1550,11 +1642,25 @@ class H(BaseHTTPRequestHandler):
                     r = con.execute("SELECT id FROM catalogo WHERE marca=? AND nombre=? ORDER BY id DESC",
                                     (d["marca"], d["nombre"])).fetchone()
                 return self._json({"id": r["id"] if r else None})
+        if p == "/api/catalogo/importados" and m == "DELETE":
+            with _db_lock, db() as con:
+                # tus piezas enlazadas a modelos importados pasan a modelos propios
+                enlazadas = [r[0] for r in con.execute("SELECT id FROM piezas WHERE catalogo_id IN "
+                                                       "(SELECT id FROM catalogo WHERE fuente<>'manual')")]
+                n = con.execute("DELETE FROM catalogo WHERE fuente<>'manual'").rowcount
+                for pid_ in enlazadas:
+                    pz = dict(con.execute("SELECT * FROM piezas WHERE id=?", (pid_,)).fetchone())
+                    con.execute("UPDATE piezas SET catalogo_id=? WHERE id=?",
+                                (modelo_propio(con, pz, pz.get("foto")), pid_))
+            return self._json({"borrados": n})
+
         if p == "/api/catalogo/facetas" and m == "GET":
             return self._json(facetas_catalogo(qs))
 
         if p == "/api/importar":
             if m == "POST":
+                if not load_config().get("catalogo_wikis"):
+                    raise ValueError("La importación de las wikis está desactivada (catalogo_wikis en config.json)")
                 if IMPORT["activo"]:
                     raise ValueError("Ya hay una importación en marcha")
                 d = self._body()
@@ -1598,6 +1704,11 @@ class H(BaseHTTPRequestHandler):
 
         if p == "/api/tasar/probar" and m == "POST":
             d = self._body()
+            if d.get("pieza_id"):  # pieza ya guardada: usa también su foto para eBay por imagen
+                with db() as con:
+                    r = con.execute(SQL_PIEZA + " WHERE p.id=?", (int(d["pieza_id"]),)).fetchone()
+                if r:
+                    d = {**dict(r), **{k: v for k, v in d.items() if v not in (None, "")}}
             if not d.get("nombre") and not d.get("busqueda"):
                 raise ValueError("Pon el nombre o una búsqueda")
             return self._json(tasar_pieza(d, load_config()))
@@ -1617,6 +1728,8 @@ class H(BaseHTTPRequestHandler):
                                    "hora_tasacion": cfg.get("hora_tasacion", "04:30"),
                                    "fuentes_precio": cfg.get("fuentes_precio", []),
                                    "suavizado": cfg.get("suavizado", 0.5),
+                                   "catalogo_wikis": bool(cfg.get("catalogo_wikis")),
+                                   "importados": db().execute("SELECT COUNT(*) FROM catalogo WHERE fuente<>'manual'").fetchone()[0],
                                    "gemini_modelo": cfg.get("gemini_modelo"),
                                    "moneda": cfg.get("moneda"), "fuentes": cfg.get("fuentes"),
                                    "version": VERSION})
