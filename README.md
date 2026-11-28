@@ -1,6 +1,6 @@
 # Garaje64
 
-Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini GT, Kaido House, Pop Race, Tarmac Works…) autoalojado en una Raspberry Pi, con app Android. Catálogo importado de las wikis, escáner por foto con IA y la colección tasada a diario como una cartera de acciones con precios de Wallapop, Vinted y eBay.
+Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini GT, Kaido House, Pop Race, Tarmac Works…) autoalojado en una Raspberry Pi, con app Android. Catálogo importado de las wikis, escáner por foto con IA y la colección tasada a diario como una cartera de acciones con precios de Wallapop, Vinted y eBay (anuncios y ventas cerradas en la UE).
 
 <p>
 <img src="docs/garaje64-cartera.webp" width="200" alt="Cartera: valor de la colección y gráfico de 3 meses">
@@ -25,13 +25,15 @@ Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini
 - **Cartera** (v0.2.x): la colección tasada como una cartera de acciones. Valor total, variación del día y del periodo, gráfico 7D/1M/3M/1A/Todo (desliza el dedo para ver cada día), filtro por una o varias marcas, ganancia frente a lo invertido y lista de posiciones con minigráfico (ordenable por valor, las que más suben o las que más bajan). Al tocar una pieza ves su propio gráfico y la última tasación. Debajo sigue el desglose por marca, año y serie.
 
 ## Cómo se tasa
-- Cada día, a la hora de Ajustes (04:30 por defecto), el servidor busca cada pieza en **Wallapop**, **Vinted** y **eBay** (anuncios en venta). De eBay solo cuentan los vendedores ubicados en la Unión Europea. Vinted se consulta como visitante anónimo, sin usar ninguna cuenta.
+- Cada día, a la hora de Ajustes (04:30 por defecto), el servidor busca cada pieza en **Wallapop**, **Vinted** y **eBay**. Vinted se consulta como visitante anónimo, sin usar ninguna cuenta.
+- De eBay usa dos cosas, siempre solo de vendedores de la Unión Europea: los **anuncios en venta** (API oficial) y las **ventas cerradas** de los últimos ~90 días (búsqueda «Artículos vendidos» de ebay.es, ya que la API pública no las da).
+- Una venta cerrada pesa el doble que un anuncio en la mediana (`peso_vendidos` en `config.json`), porque es lo que alguien pagó de verdad.
 - Descarta lotes, packs, piezas sueltas de repuesto y precios fuera de lo normal. Si la pieza no es TH, STH o RLC, ignora esos anuncios (y al revés).
 - Toma la mediana y la suaviza con el valor anterior (ajustable) para que un día raro no dispare el gráfico.
 - Cada día guarda una foto de la colección, así que el histórico se mantiene aunque vendas o borres piezas. Las altas no cuentan como subida: la variación compara el valor de cada pieza consigo misma.
 - Por pieza: «Tasar a diario: No» usa tu valor estimado fijo; «Búsqueda para tasar» sirve para afinar la búsqueda si la automática encuentra cosas que no son (pruébala con «Probar tasación»).
-- eBay necesita el App ID y el Cert ID de tu cuenta de desarrollador (los mismos de Wallapop Control). Sin ellos, solo se usan Wallapop y Vinted.
-- Ojo: son precios de anuncios, no de ventas cerradas. Sirven para ver la tendencia, pero suelen quedar algo por encima de lo que se paga de verdad.
+- Los anuncios de eBay necesitan el App ID y el Cert ID de tu cuenta de desarrollador (los mismos de Wallapop Control). Las ventas cerradas no necesitan claves.
+- Los anuncios suelen quedar algo por encima de lo que se paga de verdad; las ventas cerradas de eBay compensan ese sesgo.
 
 ## Servidor (homelab2)
 Solo usa Python 3 de serie, no hace falta `pip install`.

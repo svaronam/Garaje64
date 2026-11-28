@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -40,7 +40,8 @@ DEFAULT_CONFIG = {
     # Tasación diaria (cartera)
     "tasacion_auto": True,
     "hora_tasacion": "04:30",
-    "fuentes_precio": ["wallapop", "vinted", "ebay"],
+    "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_vendidos"],
+    "peso_vendidos": 2,        # una venta cerrada cuenta como N anuncios
     "ebay_app_id": "",
     "ebay_cert_id": "",
     "suavizado": 0.5,          # 0 = precio del día tal cual; 0.8 = muy estable
@@ -795,7 +796,97 @@ def precios_vinted(q, cfg):
     return []
 
 
-FUENTES_PRECIO = {"wallapop": precios_wallapop, "vinted": precios_vinted, "ebay": precios_ebay}
+# --- eBay vendidos: la API pública no da ventas cerradas, así que se lee la búsqueda
+# «Artículos vendidos» de ebay.es (últimos ~90 días) y se filtra por país del vendedor.
+PAISES_UE_ES = {"alemania", "austria", "belgica", "bulgaria", "chipre", "croacia", "dinamarca", "eslovaquia",
+                "eslovenia", "espana", "estonia", "finlandia", "francia", "grecia", "hungria", "irlanda", "italia",
+                "letonia", "lituania", "luxemburgo", "malta", "paises bajos", "holanda", "polonia", "portugal",
+                "republica checa", "chequia", "rumania", "rumanía", "suecia"}
+PAISES_FUERA_ES = {"reino unido", "estados unidos", "china", "hong kong", "japon", "canada", "australia", "suiza",
+                   "noruega", "turquia", "tailandia", "malasia", "taiwan", "corea del sur", "mexico", "brasil",
+                   "israel", "ucrania", "serbia", "singapur", "indonesia", "filipinas", "india", "rusia",
+                   "nueva zelanda", "emiratos arabes unidos", "sudafrica", "argentina", "chile", "islandia",
+                   "bosnia y herzegovina", "macedonia del norte", "albania", "moldavia", "georgia", "vietnam"}
+
+
+def _sin_acentos(t):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", t) if unicodedata.category(c) != "Mn")
+
+
+def _precio_eur(txt):
+    if not txt or re.search(r"\b(?:a|to)\s+(?:EUR|€|US|\d)", txt):  # rangos «10,00 EUR a 15,00 EUR»
+        return None
+    if re.search(r"\b(GBP|USD|US \$|£|\$|CHF|PLN|SEK|DKK|CZK|HUF)\b", txt) and "EUR" not in txt and "€" not in txt:
+        return None
+    m = re.search(r"(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+)\s*(?:EUR|€)|(?:EUR|€)\s*(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2}|\d+)", txt)
+    if not m:
+        return None
+    n = (m.group(1) or m.group(2)).replace(".", "").replace(",", ".")
+    try:
+        return float(n)
+    except ValueError:
+        return None
+
+
+def _texto(html):
+    t = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.S | re.I)
+    t = re.sub(r"<[^>]+>", "|", t)
+    t = t.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#x27;", "'").replace("&quot;", '"')
+    return [p.strip() for p in t.split("|") if p.strip()]
+
+
+def _clase(chunk, nombres):
+    m = re.search(r'<(div|span|h3|a|p)\b[^>]*class="[^"]*(?:%s)[^"]*"[^>]*>(.*?)</\1>' % nombres, chunk, re.S)
+    return " ".join(_texto(m.group(2))) if m else ""
+
+
+def _items_ebay_vendidos(html):
+    out = []
+    trozos = re.split(r'(?=<li[^>]*class="[^"]*\bs-(?:item|card)\b)', html)
+    for ch in trozos[1:]:
+        piezas = _texto(ch)
+        todo = " ".join(piezas)
+        if not re.search(r"\bVendid[oa]s?\b", todo):
+            continue  # anuncios patrocinados o sugerencias, no ventas
+        titulo = _clase(ch, r"s-item__title|s-card__title")
+        titulo = re.sub(r"^(Nuevo anuncio|NUEVO ANUNCIO)\s*", "", titulo)
+        titulo = titulo.replace("Se abre en una ventana o pestaña nueva", "").strip()
+        if not titulo or titulo.lower().startswith("shop on ebay"):
+            continue
+        precio = _precio_eur(_clase(ch, r"s-item__price|s-card__price"))
+        if precio is None:
+            continue
+        pais = "espana"  # sin país = vendedor en España
+        for p in piezas:
+            m = re.match(r"^(?:de|desde)\s+(.+)$", p, re.I)
+            if m:
+                c = _sin_acentos(m.group(1).strip().lower())
+                if c in PAISES_UE_ES or c in PAISES_FUERA_ES:
+                    pais = c
+                    break
+        if pais not in PAISES_UE_ES:
+            continue  # solo ventas de vendedores de la UE
+        url = None
+        mu = re.search(r'href="(https://www\.ebay\.[a-z.]+/itm/[^"?]+)', ch)
+        if mu:
+            url = mu.group(1)
+        out.append({"precio": precio, "titulo": titulo, "fuente": "ebay_vendidos", "url": url, "vendido": True})
+    return out
+
+
+def precios_ebay_vendidos(q, cfg):
+    params = {"_nkw": q, "LH_Sold": "1", "LH_Complete": "1", "_ipg": "120", "_sop": "13"}
+    req = urllib.request.Request("https://www.ebay.es/sch/i.html?" + urllib.parse.urlencode(params),
+                                 headers={"User-Agent": UA_WEB, "Accept-Language": "es-ES,es;q=0.9",
+                                          "Accept": "text/html,application/xhtml+xml"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        html = r.read().decode("utf-8", "replace")
+    return _items_ebay_vendidos(html)
+
+
+FUENTES_PRECIO = {"wallapop": precios_wallapop, "vinted": precios_vinted, "ebay": precios_ebay,
+                  "ebay_vendidos": precios_ebay_vendidos}
 RUIDO = re.compile(r"\b(lote|lot|pack|bundle|set de|coleccion completa|\d{1,3} ?(coches|cars|unidades|uds)"
                    r"|x ?\d{1,2}|caja vac\w*|solo caja|custom|repuesto|ruedas?|pegatinas?|vitrina|expositor)\b",
                    re.I)
@@ -834,16 +925,22 @@ def relevantes(items, referencia, marca):
     return ok
 
 
-def resumen_precios(items):
-    ps = sorted(i["precio"] for i in items if 0.3 <= i["precio"] <= 5000)
+def resumen_precios(items, peso_vendidos=2):
+    ps = []
+    for i in items:
+        if 0.3 <= i["precio"] <= 5000:
+            ps += [i["precio"]] * (max(1, int(peso_vendidos)) if i.get("vendido") else 1)
+    ps.sort()
     if len(ps) >= 4:  # quita extremos (rango intercuartílico)
         q1, _, q3 = statistics.quantiles(ps, n=4)
         iqr = q3 - q1
         ps = [p for p in ps if q1 - 1.5 * iqr <= p <= q3 + 1.5 * iqr]
     if not ps:
         return None
+    validos = set(ps)
     return {"mediana": round(statistics.median(ps), 2), "minimo": ps[0], "maximo": ps[-1],
-            "muestras": len(ps)}
+            "muestras": sum(1 for i in items if i["precio"] in validos),
+            "vendidos": sum(1 for i in items if i.get("vendido") and i["precio"] in validos)}
 
 
 def tasar_pieza(p, cfg):
@@ -863,7 +960,7 @@ def tasar_pieza(p, cfg):
         lst = relevantes(lst, q, p.get("marca") or "")
         por_fuente[f] = len(lst)
         items += lst
-    res = resumen_precios(items)
+    res = resumen_precios(items, cfg.get("peso_vendidos", 2))
     items.sort(key=lambda i: i["precio"])
     return {"consulta": q, "resumen": res, "por_fuente": por_fuente, "errores": errores,
             "muestras": items[:40]}

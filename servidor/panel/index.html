@@ -206,13 +206,13 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     </div>
     <div class="box">
       <b>Tasación diaria</b>
-      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (solo vendedores de la UE) y usa la mediana de los anuncios (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
+      <p class="muted">Cada día busca tus piezas en Wallapop, Vinted y eBay (anuncios y ventas cerradas, solo vendedores de la UE) y usa la mediana, donde cada venta real pesa el doble que un anuncio (sin lotes, packs ni precios absurdos) como valor de mercado.</p>
       <div class="two">
         <div><label>Automática</label><select id="aTasAuto"><option value="1">Sí</option><option value="0">No</option></select></div>
         <div><label>Hora</label><input id="aTasHora" type="time"></div>
       </div>
       <label>Fuentes</label>
-      <div class="row" style="gap:18px"><label class="ck"><input type="checkbox" id="aFW"> Wallapop</label><label class="ck"><input type="checkbox" id="aFV"> Vinted</label><label class="ck"><input type="checkbox" id="aFE"> eBay (UE)</label></div>
+      <div class="row" style="gap:10px 18px"><label class="ck"><input type="checkbox" id="aFW"> Wallapop</label><label class="ck"><input type="checkbox" id="aFV"> Vinted</label><label class="ck"><input type="checkbox" id="aFE"> eBay en venta (UE)</label><label class="ck"><input type="checkbox" id="aFS"> eBay vendidos (UE)</label></div>
       <div class="two">
         <div><label>eBay App ID</label><input id="aEbayId" autocomplete="off"></div>
         <div><label>eBay Cert ID</label><input id="aEbayCert" autocomplete="off"></div>
@@ -664,20 +664,20 @@ $('#eProbar').onclick=async()=>{
   try{const r=await api('/api/tasar/probar',{method:'POST',body:b}),s=r.resumen;
     $('#eProbarRes').innerHTML=`<div class="box" style="margin-top:8px">
       <div class="muted">Búsqueda: “${esc(r.consulta)}” · ${esc(Object.entries(r.por_fuente).map(([k,v])=>k+' '+v).join(' · '))}</div>
-      ${s?`<div style="font-size:18px;font-weight:800;margin:4px 0">${money(s.mediana)} <span class="muted" style="font-weight:500;font-size:13px">mediana de ${s.muestras} · ${money(s.minimo)}–${money(s.maximo)}</span></div>`:'<div style="margin:4px 0">Sin anuncios suficientes. Prueba con otra búsqueda.</div>'}
+      ${s?`<div style="font-size:18px;font-weight:800;margin:4px 0">${money(s.mediana)} <span class="muted" style="font-weight:500;font-size:13px">mediana de ${s.muestras}${s.vendidos?` (${s.vendidos} vendidos)`:''} · ${money(s.minimo)}–${money(s.maximo)}</span></div>`:'<div style="margin:4px 0">Sin anuncios suficientes. Prueba con otra búsqueda.</div>'}
       ${r.errores.length?`<div style="color:var(--warn);font-size:12px">${esc(r.errores.join(' · '))}</div>`:''}
-      <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente}</span></div>`).join('')}</div></div>`;
+      <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente==='ebay_vendidos'?'<b style="color:var(--ok)">vendido</b> eBay':m.fuente}</span></div>`).join('')}</div></div>`;
   }catch(e){$('#eProbarRes').innerHTML=`<div class="muted" style="color:var(--bad);margin-top:6px">${esc(e.message)}</div>`}
 };
 
 /* ---------- ajustes e importación ---------- */
 async function cargarAjustes(){
-  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');
+  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aFS').checked=(a.fuentes_precio||[]).includes('ebay_vendidos');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');
     $('#iMarca').innerHTML='<option value="">Todas las fuentes</option>'+(a.fuentes||[]).map(f=>`<option>${esc(f.marca)}</option>`).join('');}catch(e){toast(e.message)}
   pollImport();
 }
 $('#bGuardar2').onclick=()=>$('#bGuardar').click();
-$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
+$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay',$('#aFS').checked&&'ebay_vendidos'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
 $('#bImportar').onclick=async()=>{try{await api('/api/importar',{method:'POST',body:{marca:$('#iMarca').value,anio:$('#iAnio').value}});toast('Importación iniciada');setTimeout(pollImport,800)}catch(e){toast(e.message)}};
 async function pollImport(){
   let s; try{s=await api('/api/importar')}catch(e){return}
