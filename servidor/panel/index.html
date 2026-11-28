@@ -59,10 +59,10 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
 .kpi b{display:block;font-size:22px}
 .kpi span{color:var(--dim);font-size:12px}
 .box{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:12px}
-.bar{display:grid;grid-template-columns:110px 1fr 46px;gap:8px;align-items:center;font-size:13px;margin:5px 0}
+.bar{display:grid;grid-template-columns:110px 1fr minmax(46px,auto);gap:8px;align-items:center;font-size:13px;margin:5px 0}
 .bar i{display:block;height:9px;border-radius:5px;background:var(--acc)}
 .bar .k{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--dim)}
-.bar .v{text-align:right}
+.bar .v{text-align:right;white-space:nowrap}
 .modal{position:fixed;inset:0;z-index:20;background:#000a;display:none;align-items:flex-end;justify-content:center}
 .modal.on{display:flex}
 .sheet{background:var(--panel);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
@@ -187,7 +187,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <div class="box" style="padding:0" id="pfPos"></div>
     <div class="row" style="justify-content:space-between">
       <span class="muted" id="pfUlt"></span>
-      <button class="btn sm" id="bTasar">Tasar ahora</button>
+      <span class="row" style="gap:6px"><button class="btn sm" id="bExcel">Exportar a Excel</button><button class="btn sm" id="bTasar">Tasar ahora</button></span>
     </div>
     <pre class="log hide" id="tLog" style="margin-top:8px"></pre>
     <h2 style="margin-top:20px">Desglose</h2>
@@ -232,9 +232,9 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
       <pre class="log hide" id="iLog"></pre>
     </div>
     <div class="box">
-      <b>Copia de seguridad</b>
-      <p class="muted">Descarga tu colección y los modelos que hayas creado a mano (JSON). Las fotos están en la carpeta datos/fotos del servidor.</p>
-      <a class="btn" href="/api/exportar" download>Descargar copia</a>
+      <b>Exportar</b>
+      <p class="muted"><b>Excel</b>: resumen con métricas, todo el stock (con fórmulas), wishlist, histórico diario por marca, tasaciones y parámetros. <b>Copia</b>: tu colección y los modelos creados a mano en JSON (las fotos están en datos/fotos del servidor).</p>
+      <div class="row"><button class="btn p" id="bExcel2">Exportar a Excel</button><button class="btn" id="bCopia">Descargar copia (JSON)</button></div>
     </div>
     <div class="box hide" id="boxApp"><b>App</b><p class="muted">Cambia la dirección del servidor (casa o Tailscale).</p><button class="btn" onclick="Android.cambiarServidor()">Cambiar servidor</button></div>
     <p class="muted">Datos de catálogo de Hot Wheels Wiki y Matchbox Wiki (Fandom, licencia CC BY-SA).</p>
@@ -670,6 +670,21 @@ $('#eProbar').onclick=async()=>{
       <div style="max-height:160px;overflow:auto;font-size:12px;margin-top:6px">${r.muestras.map(m=>`<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:3px 0;border-top:1px solid var(--line)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.url?`<a href="${esc(m.url)}" target="_blank" style="color:var(--txt)">${esc(m.titulo)}</a>`:esc(m.titulo)}</span><span class="muted" style="flex:none">${money(m.precio)} · ${m.fuente==='ebay_vendidos'?'<b style="color:var(--ok)">vendido</b> eBay':m.fuente}</span></div>`).join('')}</div></div>`;
   }catch(e){$('#eProbarRes').innerHTML=`<div class="muted" style="color:var(--bad);margin-top:6px">${esc(e.message)}</div>`}
 };
+
+/* ---------- exportar ---------- */
+async function descargar(url,nombre){
+  if(window.Android&&Android.guardarArchivo){
+    toast('Preparando '+nombre+'…');
+    try{const r=await fetch(url);if(!r.ok)throw new Error('Error '+r.status+' al exportar');const b=await r.blob();
+      const data=await new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(String(fr.result).split(',')[1]);fr.onerror=ko;fr.readAsDataURL(b)});
+      Android.guardarArchivo(nombre,b.type||'application/octet-stream',data)}catch(e){toast(e.message)}
+    return}
+  const a=document.createElement('a');a.href=url;a.download=nombre;document.body.appendChild(a);a.click();a.remove();
+}
+const hoyStr=()=>new Date().toISOString().slice(0,10);
+const exportarExcel=()=>descargar('/api/exportar.xlsx',`garaje64-${hoyStr()}.xlsx`);
+$('#bExcel').onclick=exportarExcel;$('#bExcel2').onclick=exportarExcel;
+$('#bCopia').onclick=()=>descargar('/api/exportar',`garaje64-copia-${hoyStr()}.json`);
 
 /* ---------- ajustes e importación ---------- */
 async function cargarAjustes(){

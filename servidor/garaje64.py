@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1135,6 +1135,216 @@ def historial_pieza(pid):
     return {"serie": serie, "cotizaciones": cot}
 
 
+# ------------------------------------------------------------------ excel
+def informe_excel():
+    import datetime as dt
+    import exportar_excel as X
+    from exportar_excel import F, CABECERA, EURO, PCT, TITULO, NEGRITA, EURO_N, PCT_N, SUBTIT, ENTERO, MUTED
+
+    cfg = load_config()
+    mon = cfg.get("moneda", "€")
+    ahora = dt.datetime.now()
+    fecha = lambda s: dt.date.fromisoformat(s) if s else None
+    with db() as con:
+        stock = rows(con.execute(SQL_PIEZA + " WHERE p.estado='garaje' ORDER BY p.marca, p.serie, p.nombre"))
+        wish = rows(con.execute(SQL_PIEZA + " WHERE p.estado='wishlist' ORDER BY p.marca, p.nombre"))
+        ult_cot = {r["pieza_id"]: r for r in rows(con.execute(
+            "SELECT c.* FROM cotizaciones c JOIN (SELECT pieza_id, MAX(fecha) f FROM cotizaciones GROUP BY pieza_id) u "
+            "ON u.pieza_id=c.pieza_id AND u.f=c.fecha"))}
+        desde = (ahora - dt.timedelta(days=90)).strftime("%Y-%m-%d")
+        cots = rows(con.execute(
+            "SELECT c.*, p.nombre, p.marca FROM cotizaciones c LEFT JOIN piezas p ON p.id=c.pieza_id "
+            "WHERE c.fecha>=? ORDER BY c.fecha DESC, p.nombre", (desde,)))
+        hist = rows(con.execute(
+            "SELECT fecha, marca, SUM(cantidad*valor_unit) v, "
+            "SUM(CASE WHEN coste_unit IS NOT NULL THEN cantidad*coste_unit END) c, SUM(cantidad) n "
+            "FROM cartera_diaria GROUP BY fecha, marca ORDER BY fecha"))
+        n_cat = con.execute("SELECT COUNT(*) FROM catalogo").fetchone()[0]
+
+    # ---------------- Stock (con fórmulas)
+    st = X.Hoja("Stock")
+    cab = ["ID", "Modelo", "Marca", "Año", "Serie", "Color", "Formato", "Etiquetas", "Cantidad",
+           f"Precio pagado/ud", f"Valor actual/ud", "Coste total", "Valor total", "Ganancia", "% ganancia",
+           "Origen del valor", "Mercado/ud", "Fecha tasación", "Mín. mercado", "Máx. mercado", "Anuncios",
+           "Tasar a diario", "Búsqueda para tasar", "En venta", "Precio venta", "Toy #", "Col #", "Alta", "Notas"]
+    st.fila(cab, CABECERA)
+    for i, p in enumerate(stock, 2):
+        cant = p["cantidad"] or 1
+        pag = p["precio_pagado"]
+        val = p["valor_actual"] or 0
+        if (p.get("tasar") in (None, 1)) and p.get("valor_mercado") is not None:
+            origen = "Mercado"
+        elif p.get("valor_estimado") is not None:
+            origen = "Manual"
+        elif pag is not None:
+            origen = "Precio pagado"
+        else:
+            origen = "Sin valor"
+        c = ult_cot.get(p["id"]) or {}
+        coste = None if pag is None else round(cant * pag, 2)
+        vt = round(cant * val, 2)
+        gan = None if pag is None else round(vt - coste, 2)
+        st.fila([p["id"], p["nombre"], p["marca"], p["anio"], p["serie"], p["color"], p["formato"], p["etiquetas"],
+                 cant, pag, val,
+                 F(f'IF(J{i}="","",I{i}*J{i})', coste if coste is not None else ""),
+                 F(f"I{i}*K{i}", vt),
+                 F(f'IF(J{i}="","",M{i}-L{i})', gan if gan is not None else ""),
+                 F(f'IF(OR(J{i}="",J{i}=0),"",N{i}/L{i})', (gan / coste) if coste else ""),
+                 origen, p.get("valor_mercado"), fecha(p.get("valor_mercado_fecha")),
+                 c.get("minimo"), c.get("maximo"), c.get("muestras"),
+                 p.get("tasar") in (None, 1), p.get("busqueda"), bool(p.get("en_venta")), p.get("precio_venta"),
+                 p.get("cat_toy"), p.get("cat_col"),
+                 dt.date.fromtimestamp(p["creado"]) if p.get("creado") else None, p.get("notas")],
+                estilos=[ENTERO, None, None, ENTERO, None, None, None, None, ENTERO, EURO, EURO, EURO, EURO, EURO,
+                         PCT, None, EURO, None, EURO, EURO, ENTERO, None, None, None, EURO])
+    n = len(stock) + 1
+    if stock:  # fila de totales
+        st.fila(["", "TOTAL", "", "", "", "", "", "", F(f"SUM(I2:I{n})", sum(p["cantidad"] or 1 for p in stock)),
+                 "", "", F(f"SUM(L2:L{n})"), F(f"SUM(M2:M{n})"), F(f"SUM(N2:N{n})"),
+                 F(f'IF(L{n + 1}=0,"",N{n + 1}/L{n + 1})')],
+                SUBTIT, estilos=[None] * 11 + [EURO_N, EURO_N, EURO_N, PCT_N])
+    st.congelar = 1
+    st.filtro = (1, len(cab), n)
+    st.anchos = {1: 6, 2: 34, 3: 14, 4: 7, 5: 20, 6: 12, 7: 10, 8: 18, 9: 9, 10: 13, 11: 13, 12: 13, 13: 13,
+                 14: 13, 15: 11, 16: 15, 17: 12, 18: 13, 19: 12, 20: 12, 21: 9, 22: 10, 23: 26, 24: 9, 25: 12,
+                 26: 10, 27: 7, 28: 11, 29: 30}
+
+    # ---------------- Resumen
+    rs = X.Hoja("Resumen")
+    rs.fila(["Garaje64 · Informe de la colección"], TITULO)
+    rs.fila([f"Exportado el {ahora.strftime('%d/%m/%Y %H:%M')} · versión {VERSION}"], MUTED)
+    rs.vacia()
+    rs.fila(["Métrica", "Valor"], CABECERA)
+    T = n + 1  # fila de totales en Stock
+    tot_v = sum((p["cantidad"] or 1) * (p["valor_actual"] or 0) for p in stock)
+    tot_c = sum((p["cantidad"] or 1) * p["precio_pagado"] for p in stock if p["precio_pagado"] is not None)
+    tot_g = sum((p["cantidad"] or 1) * ((p["valor_actual"] or 0) - p["precio_pagado"])
+                for p in stock if p["precio_pagado"] is not None)
+    met = [
+        ("Valor de la colección", F(f"Stock!M{T}", round(tot_v, 2)) if stock else 0, EURO),
+        ("Invertido (piezas con precio)", F(f"Stock!L{T}", round(tot_c, 2)) if stock else 0, EURO),
+        ("Ganancia", F(f"Stock!N{T}", round(tot_g, 2)) if stock else 0, EURO),
+        ("% ganancia", F(f"Stock!O{T}", (tot_g / tot_c) if tot_c else "") if stock else "", PCT),
+        ("Piezas", F(f"Stock!I{T}", sum(p["cantidad"] or 1 for p in stock)) if stock else 0, ENTERO),
+        ("Modelos distintos", len(stock), ENTERO),
+        ("Repetidos (piezas de más)", sum(max(0, (p["cantidad"] or 1) - 1) for p in stock), ENTERO),
+        ("En venta", sum(1 for p in stock if p.get("en_venta")), ENTERO),
+        ("Valor medio por pieza", (tot_v / max(1, sum(p["cantidad"] or 1 for p in stock))) if stock else 0, EURO),
+        ("Piezas tasadas a mercado", sum(1 for p in stock if p.get("tasar") in (None, 1) and p.get("valor_mercado") is not None), ENTERO),
+        ("En wishlist", len(wish), ENTERO),
+        ("Modelos en el catálogo", n_cat, ENTERO),
+        ("Última tasación", fecha(cfg.get("ultima_tasacion")) or "Nunca", None),
+    ]
+    for etq, rango in (("hoy", "7D"), ("en 1 mes", "1M"), ("en 3 meses", "3M"), ("en 1 año", "1A")):
+        r = cartera({"rango": rango})["resumen"]
+        if etq == "hoy":
+            met.append(("Variación de mercado hoy", r["cambio_dia"], EURO))
+            met.append(("Variación de mercado hoy (%)", r["cambio_dia_pct"] if r["cambio_dia_pct"] is not None else "", PCT))
+        else:
+            met.append((f"Variación de mercado {etq}", r["cambio_rango"], EURO))
+            met.append((f"Variación de mercado {etq} (%)", r["cambio_rango_pct"] if r["cambio_rango_pct"] is not None else "", PCT))
+    for etq, v, s in met:
+        rs.fila([etq, v], estilos=[None, s])
+
+    def desglose(titulo, clave):
+        g = {}
+        for p in stock:
+            k = p.get(clave) or "(sin dato)"
+            d = g.setdefault(k, {"m": 0, "n": 0, "v": 0.0, "c": 0.0, "gan": 0.0, "conp": 0})
+            cant = p["cantidad"] or 1
+            d["m"] += 1
+            d["n"] += cant
+            d["v"] += cant * (p["valor_actual"] or 0)
+            if p["precio_pagado"] is not None:
+                d["conp"] += 1
+                d["c"] += cant * p["precio_pagado"]
+                d["gan"] += cant * ((p["valor_actual"] or 0) - p["precio_pagado"])
+        rs.vacia()
+        rs.fila([titulo, "Modelos", "Piezas", "Valor", "Invertido", "Ganancia", "% ganancia", "% del valor"], CABECERA)
+        for k, d in sorted(g.items(), key=lambda kv: -kv[1]["v"])[:25]:
+            rs.fila([str(k), d["m"], d["n"], round(d["v"], 2), round(d["c"], 2) if d["conp"] else "",
+                     round(d["gan"], 2) if d["conp"] else "",
+                     (d["gan"] / d["c"]) if d["c"] else "", (d["v"] / tot_v) if tot_v else ""],
+                    estilos=[None, ENTERO, ENTERO, EURO, EURO, EURO, PCT, PCT])
+
+    desglose("Por marca", "marca")
+    desglose("Por serie", "serie")
+    desglose("Por año", "anio")
+    rs.vacia()
+    rs.fila(["Las 10 más valiosas", "Marca", "Año", "Cantidad", "Valor/ud", "Valor total"], CABECERA)
+    for p in sorted(stock, key=lambda p: -(p["valor_actual"] or 0))[:10]:
+        rs.fila([p["nombre"], p["marca"], p["anio"], p["cantidad"] or 1, p["valor_actual"] or 0,
+                 (p["cantidad"] or 1) * (p["valor_actual"] or 0)], estilos=[None, None, ENTERO, ENTERO, EURO, EURO])
+    rs.anchos = {1: 36, 2: 16, 3: 10, 4: 13, 5: 13, 6: 13, 7: 12, 8: 12}
+
+    # ---------------- Wishlist
+    wl = X.Hoja("Wishlist")
+    wl.fila(["Modelo", "Marca", "Año", "Serie", "Color", "Etiquetas", "Valor estimado", "Toy #", "Añadido", "Notas"], CABECERA)
+    for p in wish:
+        wl.fila([p["nombre"], p["marca"], p["anio"], p["serie"], p["color"], p["etiquetas"], p["valor_estimado"],
+                 p.get("cat_toy"), dt.date.fromtimestamp(p["creado"]) if p.get("creado") else None, p["notas"]],
+                estilos=[None, None, ENTERO, None, None, None, EURO])
+    wl.congelar, wl.filtro = 1, (1, 10, len(wish) + 1)
+    wl.anchos = {1: 34, 2: 14, 3: 7, 4: 20, 5: 12, 6: 18, 7: 13, 8: 10, 9: 11, 10: 30}
+
+    # ---------------- Histórico diario (total y por marca)
+    hi = X.Hoja("Histórico")
+    marcas = sorted({h["marca"] for h in hist})
+    hi.fila(["Fecha", "Valor total", "Invertido", "Piezas"] + [f"Valor {m}" for m in marcas], CABECERA)
+    por_fecha = {}
+    for h in hist:
+        por_fecha.setdefault(h["fecha"], {})[h["marca"]] = h
+    for f_, d in por_fecha.items():
+        hi.fila([fecha(f_), round(sum(x["v"] or 0 for x in d.values()), 2),
+                 round(sum(x["c"] or 0 for x in d.values()), 2), sum(x["n"] or 0 for x in d.values())]
+                + [round(d[m]["v"], 2) if m in d else "" for m in marcas],
+                estilos=[None, EURO, EURO, ENTERO] + [EURO] * len(marcas))
+    hi.congelar, hi.filtro = 1, (1, 4 + len(marcas), len(por_fecha) + 1)
+    hi.anchos = {1: 12, 2: 13, 3: 13, 4: 8, **{5 + i: 14 for i in range(len(marcas))}}
+
+    # ---------------- Tasaciones (últimos 90 días)
+    ta = X.Hoja("Tasaciones")
+    ta.fila(["Fecha", "Modelo", "Marca", "Mediana", "Mínimo", "Máximo", "Anuncios", "Por fuente", "Búsqueda"], CABECERA)
+    for c in cots:
+        try:
+            fu = ", ".join(f"{k} {v}" for k, v in json.loads(c["fuentes"] or "{}").items())
+        except ValueError:
+            fu = c["fuentes"]
+        ta.fila([fecha(c["fecha"]), c["nombre"], c["marca"], c["mediana"], c["minimo"], c["maximo"], c["muestras"],
+                 fu, c["consulta"]], estilos=[None, None, None, EURO, EURO, EURO, ENTERO])
+    ta.congelar, ta.filtro = 1, (1, 9, len(cots) + 1)
+    ta.anchos = {1: 11, 2: 34, 3: 14, 4: 11, 5: 11, 6: 11, 7: 9, 8: 40, 9: 40}
+
+    # ---------------- Parámetros (sin claves)
+    pa = X.Hoja("Parámetros")
+    pa.fila(["Parámetro", "Valor", "Qué es"], CABECERA)
+    fu_cat = "; ".join(f"{f['marca']} {f['desde']}-{f['hasta']}" for f in cfg.get("fuentes", []))
+    for k, v, d in [
+        ("Versión", VERSION, "Versión del servidor Garaje64"),
+        ("Exportado", ahora.strftime("%d/%m/%Y %H:%M"), "Fecha y hora de este informe"),
+        ("Moneda", mon, "Símbolo usado en los importes"),
+        ("Tasación automática", bool(cfg.get("tasacion_auto", True)), "Tasa la colección cada día"),
+        ("Hora de tasación", cfg.get("hora_tasacion", "04:30"), "Hora diaria a la que se tasa"),
+        ("Fuentes de precio", ", ".join(cfg.get("fuentes_precio") or []), "Dónde se buscan precios"),
+        ("Peso de una venta cerrada", cfg.get("peso_vendidos", 2), "Cuántos anuncios vale una venta real en la mediana"),
+        ("Suavizado", cfg.get("suavizado", 0.5), "0 = precio del día tal cual; 0,8 = muy estable"),
+        ("Pausa entre búsquedas (s)", cfg.get("pausa_tasacion", 4), "Para no saturar las webs"),
+        ("Filtro eBay", "Solo vendedores de la UE", "Anuncios y ventas cerradas"),
+        ("Gemini configurado", bool(cfg.get("gemini_api_key")), "API key para el escáner (no se exporta)"),
+        ("Modelo de Gemini", cfg.get("gemini_modelo"), "Modelo usado por el escáner"),
+        ("eBay App ID configurado", bool(cfg.get("ebay_app_id")), "Para los anuncios de eBay (no se exporta)"),
+        ("eBay Cert ID configurado", bool(cfg.get("ebay_cert_id")), "Para los anuncios de eBay (no se exporta)"),
+        ("Fuentes del catálogo", fu_cat, "Wikis y años que se importan"),
+        ("Modelos en el catálogo", n_cat, "Modelos disponibles para buscar"),
+        ("Última tasación", cfg.get("ultima_tasacion") or "Nunca", "Último día que se tasó toda la colección"),
+        ("Puerto", cfg.get("puerto", 8796), "Puerto del panel web"),
+    ]:
+        pa.fila([k, v, d], estilos=[NEGRITA, None, MUTED])
+    pa.anchos = {1: 28, 2: 40, 3: 52}
+
+    return X.construir([rs, st, wl, hi, ta, pa], mon)
+
+
 # ------------------------------------------------------------------ http
 class H(BaseHTTPRequestHandler):
     server_version = "Garaje64/" + VERSION
@@ -1383,6 +1593,18 @@ class H(BaseHTTPRequestHandler):
                     cfg["fuentes"] = d["fuentes"]
                 save_config(cfg)
                 return self._json({"ok": True})
+
+        if p == "/api/exportar.xlsx" and m == "GET":
+            b = informe_excel()
+            nombre = f"garaje64-{time.strftime('%Y-%m-%d')}.xlsx"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_header("Content-Disposition", f"attachment; filename={nombre}")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+            return
 
         if p == "/api/exportar" and m == "GET":
             with db() as con:

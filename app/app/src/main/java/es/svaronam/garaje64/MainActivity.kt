@@ -3,10 +3,14 @@ package es.svaronam.garaje64
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.ViewGroup
@@ -149,5 +153,45 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun cambiarServidor() = runOnUiThread { pedirServidor() }
+
+        /** Guarda un archivo (Excel, copia JSON) en Descargas/Garaje64 y ofrece abrirlo. */
+        @JavascriptInterface
+        fun guardarArchivo(nombre: String, mime: String, base64: String) {
+            try {
+                val bytes = Base64.decode(base64, Base64.DEFAULT)
+                val uri: Uri
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val valores = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, nombre)
+                        put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Garaje64")
+                    }
+                    uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores)
+                        ?: throw IllegalStateException("No se pudo crear el archivo")
+                    contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+                } else {
+                    // Android 8-9: sin MediaStore.Downloads; se comparte desde la caché
+                    val f = File(cacheDir, nombre).apply { writeBytes(bytes) }
+                    uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.archivos", f)
+                    runOnUiThread {
+                        startActivity(Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Guardar o enviar"))
+                    }
+                    return
+                }
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Guardado en Descargas/Garaje64", Toast.LENGTH_SHORT).show()
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    } catch (e: ActivityNotFoundException) {
+                        // sin app para abrirlo: queda guardado en Descargas
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this@MainActivity, "No se pudo guardar: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
 }
