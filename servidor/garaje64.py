@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -36,6 +36,8 @@ DEFAULT_CONFIG = {
     "puerto": 8796,
     "gemini_api_key": "",
     "gemini_modelo": "gemini-3.8-flash",
+    "gemini_razonamiento": "low",   # que piense poco: para leer un blister basta y responde antes
+    "gemini_timeout": 120,
     "moneda": "€",
     # Tasación diaria (cartera)
     "tasacion_auto": True,
@@ -406,7 +408,7 @@ del coche solo para confirmar o desempatar. Responde SOLO con JSON con estas cla
  "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
 
 
-def gemini_identificar(img_b64, mime, _reintento=True):
+def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True):
     cfg = load_config()
     key = cfg.get("gemini_api_key", "").strip()
     if not key:
@@ -421,14 +423,20 @@ def gemini_identificar(img_b64, mime, _reintento=True):
         ]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
     }
+    nivel = cfg.get("gemini_razonamiento", "low")
+    if nivel and _con_razonamiento:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": nivel}
+    espera = int(cfg.get("gemini_timeout", 120) or 120)
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json",
                                           "x-goog-api-key": key, "User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=espera) as r:
             js = json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         cuerpo = e.read().decode(errors="replace")
+        if e.code == 400 and _con_razonamiento and re.search(r"thinking", cuerpo, re.I):
+            return gemini_identificar(img_b64, mime, _reintento, _con_razonamiento=False)  # modelo sin esa opción
         # modelo retirado: Google indica cuál usar; se cambia solo y se reintenta una vez
         m = re.search(r"use (?:models/)?(gemini-[\w.\-]+)", cuerpo) if e.code in (400, 404) else None
         if m and _reintento and m.group(1).rstrip(".") != modelo:
@@ -436,8 +444,13 @@ def gemini_identificar(img_b64, mime, _reintento=True):
             cfg["gemini_modelo"] = m.group(1).rstrip(".")
             save_config(cfg)
             print(f"[gemini] modelo {modelo} retirado; paso a {cfg['gemini_modelo']}", flush=True)
-            return gemini_identificar(img_b64, mime, _reintento=False)
+            return gemini_identificar(img_b64, mime, _reintento=False, _con_razonamiento=_con_razonamiento)
         raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
+    except (TimeoutError, OSError) as e:
+        if isinstance(e, urllib.error.URLError) and not isinstance(getattr(e, "reason", None), TimeoutError):
+            raise ValueError(f"No se pudo conectar con Gemini desde la Pi: {getattr(e, 'reason', e)}")
+        raise ValueError(f"Gemini no ha respondido en {espera} s ({modelo}). Prueba otra vez; si se repite, "
+                         "cambia el modelo en Ajustes o revisa la conexión de la Pi.")
     texto = js["candidates"][0]["content"]["parts"][0]["text"]
     texto = re.sub(r"^```(json)?|```$", "", texto.strip()).strip()
     return json.loads(texto)
