@@ -187,7 +187,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <div class="box" style="padding:0" id="pfPos"></div>
     <div class="row" style="justify-content:space-between">
       <span class="muted" id="pfUlt"></span>
-      <span class="row" style="gap:6px"><button class="btn sm" id="bExcel">Exportar a Excel</button><button class="btn sm" id="bTasar">Tasar ahora</button></span>
+      <span class="row" style="gap:6px"><button class="btn sm" id="bExcel">Exportar…</button><button class="btn sm" id="bTasar">Tasar ahora</button></span>
     </div>
     <pre class="log hide" id="tLog" style="margin-top:8px"></pre>
     <h2 style="margin-top:20px">Desglose</h2>
@@ -233,8 +233,8 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     </div>
     <div class="box">
       <b>Exportar</b>
-      <p class="muted"><b>Excel</b>: resumen con métricas, todo el stock (con fórmulas), wishlist, histórico diario por marca, tasaciones y parámetros. <b>Copia</b>: tu colección y los modelos creados a mano en JSON (las fotos están en datos/fotos del servidor).</p>
-      <div class="row"><button class="btn p" id="bExcel2">Exportar a Excel</button><button class="btn" id="bCopia">Descargar copia (JSON)</button></div>
+      <p class="muted">Excel completo, una tabla en CSV o la copia de seguridad en JSON.</p>
+      <button class="btn p" id="bExcel2">Exportar…</button>
     </div>
     <div class="box hide" id="boxApp"><b>App</b><p class="muted">Cambia la dirección del servidor (casa o Tailscale).</p><button class="btn" onclick="Android.cambiarServidor()">Cambiar servidor</button></div>
     <p class="muted">Datos de catálogo de Hot Wheels Wiki y Matchbox Wiki (Fandom, licencia CC BY-SA).</p>
@@ -306,6 +306,28 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
   </div>
 </div></div>
 <datalist id="dlMarcas"><option>Hot Wheels</option><option>Matchbox</option><option>Majorette</option><option>Mini GT</option><option>Tarmac Works</option><option>Kaido House</option><option>Pop Race</option><option>BBR</option><option>Bburago</option><option>Tomica</option><option>Inno64</option></datalist>
+
+<!-- exportar -->
+<div class="modal" id="mExport"><div class="sheet">
+  <h3>Exportar</h3>
+  <div class="box">
+    <b>Excel completo</b>
+    <p class="muted" style="margin:4px 0 10px">Para mirar y analizar: resumen de métricas y desgloses, stock con fórmulas y totales, wishlist, histórico diario por marca, tasaciones y parámetros.</p>
+    <button class="btn p" id="xExcel" style="width:100%">Descargar Excel (.xlsx)</button>
+  </div>
+  <div class="box">
+    <b>CSV</b>
+    <p class="muted" style="margin:4px 0 10px">Una tabla en texto plano para Google Sheets, scripts u otras apps. Preparado para Excel en español (separador «;» y coma decimal).</p>
+    <div class="seg" id="xTabla"><button data-t="stock" class="on">Stock</button><button data-t="wishlist">Wishlist</button><button data-t="historico">Histórico</button><button data-t="tasaciones">Tasaciones</button></div>
+    <button class="btn" id="xCsv" style="width:100%">Descargar CSV</button>
+  </div>
+  <div class="box">
+    <b>Copia de seguridad</b>
+    <p class="muted" style="margin:4px 0 10px">Tu colección y los modelos creados a mano en JSON. Las fotos están en la carpeta datos/fotos del servidor.</p>
+    <button class="btn" id="xJson" style="width:100%">Descargar copia (.json)</button>
+  </div>
+  <button class="btn" id="xCerrar" style="width:100%">Cerrar</button>
+</div></div>
 
 <!-- detalle de una posición -->
 <div class="modal" id="mPos"><div class="sheet">
@@ -682,9 +704,14 @@ async function descargar(url,nombre){
   const a=document.createElement('a');a.href=url;a.download=nombre;document.body.appendChild(a);a.click();a.remove();
 }
 const hoyStr=()=>new Date().toISOString().slice(0,10);
-const exportarExcel=()=>descargar('/api/exportar.xlsx',`garaje64-${hoyStr()}.xlsx`);
-$('#bExcel').onclick=exportarExcel;$('#bExcel2').onclick=exportarExcel;
-$('#bCopia').onclick=()=>descargar('/api/exportar',`garaje64-copia-${hoyStr()}.json`);
+let TABLA_CSV=localGet('tablaCsv')||'stock';
+const abrirExport=()=>{$$('#xTabla button').forEach(b=>b.classList.toggle('on',b.dataset.t===TABLA_CSV));$('#mExport').classList.add('on')};
+$('#bExcel').onclick=abrirExport;$('#bExcel2').onclick=abrirExport;
+$('#xCerrar').onclick=()=>$('#mExport').classList.remove('on');
+$$('#xTabla button').forEach(b=>b.onclick=()=>{TABLA_CSV=b.dataset.t;localSet('tablaCsv',TABLA_CSV);$$('#xTabla button').forEach(x=>x.classList.toggle('on',x===b))});
+$('#xExcel').onclick=()=>{$('#mExport').classList.remove('on');descargar('/api/exportar.xlsx',`garaje64-${hoyStr()}.xlsx`)};
+$('#xCsv').onclick=()=>{$('#mExport').classList.remove('on');descargar('/api/exportar.csv?tabla='+TABLA_CSV,`garaje64-${TABLA_CSV}-${hoyStr()}.csv`)};
+$('#xJson').onclick=()=>{$('#mExport').classList.remove('on');descargar('/api/exportar',`garaje64-copia-${hoyStr()}.json`)};
 
 /* ---------- ajustes e importación ---------- */
 async function cargarAjustes(){

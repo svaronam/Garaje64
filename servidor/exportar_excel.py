@@ -38,6 +38,7 @@ class Hoja:
         self.anchos = {}
         self.congelar = None      # fila de cabecera a congelar (1-based)
         self.filtro = None        # (fila_cabecera, ncols, nfilas)
+        self.fila_total = None    # fila de totales (se omite en CSV)
 
     def fila(self, valores, estilo=NORMAL, estilos=None):
         self.filas.append([(v, (estilos[i] if estilos and i < len(estilos) and estilos[i] is not None else estilo))

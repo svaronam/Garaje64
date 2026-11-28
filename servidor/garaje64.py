@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1136,7 +1136,7 @@ def historial_pieza(pid):
 
 
 # ------------------------------------------------------------------ excel
-def informe_excel():
+def informe_hojas():
     import datetime as dt
     import exportar_excel as X
     from exportar_excel import F, CABECERA, EURO, PCT, TITULO, NEGRITA, EURO_N, PCT_N, SUBTIT, ENTERO, MUTED
@@ -1198,7 +1198,8 @@ def informe_excel():
                 estilos=[ENTERO, None, None, ENTERO, None, None, None, None, ENTERO, EURO, EURO, EURO, EURO, EURO,
                          PCT, None, EURO, None, EURO, EURO, ENTERO, None, None, None, EURO])
     n = len(stock) + 1
-    if stock:  # fila de totales
+    if stock:  # fila de totales (no va al CSV)
+        st.fila_total = len(st.filas) + 1
         st.fila(["", "TOTAL", "", "", "", "", "", "", F(f"SUM(I2:I{n})", sum(p["cantidad"] or 1 for p in stock)),
                  "", "", F(f"SUM(L2:L{n})"), F(f"SUM(M2:M{n})"), F(f"SUM(N2:N{n})"),
                  F(f'IF(L{n + 1}=0,"",N{n + 1}/L{n + 1})')],
@@ -1342,7 +1343,54 @@ def informe_excel():
         pa.fila([k, v, d], estilos=[NEGRITA, None, MUTED])
     pa.anchos = {1: 28, 2: 40, 3: 52}
 
-    return X.construir([rs, st, wl, hi, ta, pa], mon)
+    return {"resumen": rs, "stock": st, "wishlist": wl, "historico": hi, "tasaciones": ta, "parametros": pa}, mon
+
+
+def informe_excel():
+    import exportar_excel as X
+    h, mon = informe_hojas()
+    return X.construir(list(h.values()), mon)
+
+
+TABLAS_CSV = ("stock", "wishlist", "historico", "tasaciones")
+
+
+def informe_csv(tabla):
+    """CSV pensado para abrirse bien en Excel en español: ';', coma decimal, fechas dd/mm/aaaa y BOM UTF-8."""
+    import csv
+    import datetime as dt
+    import io
+    from exportar_excel import F, PCT, PCT_N
+    if tabla not in TABLAS_CSV:
+        raise ValueError("Tabla no válida")
+    hojas, _ = informe_hojas()
+    h = hojas[tabla]
+    salto = getattr(h, "fila_total", None)
+
+    def fmt(v, estilo):
+        if isinstance(v, F):
+            v = v.valor
+        if estilo in (PCT, PCT_N) and isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = round(v * 100, 2)  # en CSV los % van en tanto por ciento
+        if v is None:
+            return ""
+        if isinstance(v, bool):
+            return "Sí" if v else "No"
+        if isinstance(v, (dt.date, dt.datetime)):
+            return v.strftime("%d/%m/%Y")
+        if isinstance(v, int):
+            return str(v)
+        if isinstance(v, float):
+            return ("%.6f" % v).rstrip("0").rstrip(".").replace(".", ",")
+        return str(v)
+
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+    for i, fila in enumerate(h.filas, 1):
+        if i == salto:
+            continue
+        w.writerow([fmt(v, s) for v, s in fila])
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
 
 # ------------------------------------------------------------------ http
@@ -1606,6 +1654,19 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b)
             return
 
+        if p == "/api/exportar.csv" and m == "GET":
+            tabla = qs.get("tabla", "stock")
+            b = informe_csv(tabla)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             f"attachment; filename=garaje64-{tabla}-{time.strftime('%Y-%m-%d')}.csv")
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b)
+            return
+
         if p == "/api/exportar" and m == "GET":
             with db() as con:
                 data = {"piezas": rows(con.execute("SELECT * FROM piezas")),
@@ -1613,7 +1674,7 @@ class H(BaseHTTPRequestHandler):
             b = json.dumps(data, ensure_ascii=False, indent=1).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Disposition", "attachment; filename=garaje64-copia.json")
+            self.send_header("Content-Disposition", f"attachment; filename=garaje64-copia-{time.strftime('%Y-%m-%d')}.json")
             self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
