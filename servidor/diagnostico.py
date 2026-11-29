@@ -45,6 +45,8 @@ cert = cfg.get("ebay_cert_id", "")
 tipo = "PRODUCCIÓN" if cert.startswith("PRD-") else "SANDBOX" if cert.startswith("SBX-") else "desconocido"
 print(f"eBay App ID: {cfg.get('ebay_app_id') or '(vacío)'}")
 print(f"eBay Cert ID: {len(cert)} caracteres, tipo {tipo}")
+if cert and tipo != "PRODUCCIÓN":
+    print("  ¡Ojo! El Cert ID de producción empieza por PRD-. Si tiene forma de UUID (8-4-4-4-12), es el Dev ID.")
 print()
 probar("Wallapop", lambda: f"{len(g.precios_wallapop('hot wheels porsche', cfg))} anuncios")
 probar("Vinted portada", vinted_portada)
@@ -52,3 +54,4 @@ probar("Vinted búsqueda", lambda: f"{len(g.precios_vinted('hot wheels porsche',
 probar("eBay token", ebay_token)
 probar("eBay en venta", lambda: f"{len(g.precios_ebay('hot wheels porsche', cfg))} anuncios UE")
 probar("eBay vendidos (web)", ebay_vendidos_web)
+probar("eBay vendidos (con sesión)", lambda: f"{len(g.precios_ebay_vendidos('hot wheels porsche', cfg))} ventas UE")

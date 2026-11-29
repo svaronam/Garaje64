@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -848,51 +848,75 @@ def precios_ebay(q, cfg):
     return out
 
 
-_vinted = {"op": None, "t": 0.0}
+_vinted = {"op": None, "cj": None, "t": 0.0}
 
 
-def _vinted_opener(nueva=False):
-    """Sesión anónima de vinted.es: visitar la portada da la cookie que pide su API."""
-    if _vinted["op"] and not nueva and time.time() - _vinted["t"] < 3600:
-        return _vinted["op"]
-    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def _vinted_sesion(nueva=False):
+    """Sesión anónima de vinted.es: la portada da las cookies access_token_web y anon_id."""
+    if _vinted["op"] and not nueva and time.time() - _vinted["t"] < 1800:
+        return _vinted["op"], _vinted["cj"]
+    cj = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
     op.addheaders = [("User-Agent", UA_WEB), ("Accept-Language", "es-ES,es;q=0.9")]
     op.open("https://www.vinted.es/", timeout=30).read()
-    _vinted.update(op=op, t=time.time())
-    return op
+    _vinted.update(op=op, cj=cj, t=time.time())
+    return op, cj
 
 
 def _items_vinted(js):
+    """Anuncios de la respuesta, venga en js['items'] o anidada en otra clave."""
+    lista = js.get("items") if isinstance(js, dict) else None
+    if not isinstance(lista, list):
+        lista = []
+
+        def buscar(o):
+            if isinstance(o, dict):
+                if isinstance(o.get("title"), str) and "price" in o:
+                    lista.append(o)
+                    return
+                for v in o.values():
+                    buscar(v)
+            elif isinstance(o, list):
+                for v in o:
+                    buscar(v)
+        buscar(js)
     out = []
-    for it in js.get("items") or []:
+    for it in lista:
         p = it.get("price")
         if isinstance(p, dict):
-            v, mon = p.get("amount"), p.get("currency_code") or "EUR"
+            v, mon = p.get("amount"), p.get("currency_code") or p.get("currency") or "EUR"
         else:
             v, mon = p, it.get("currency") or "EUR"
         if mon != "EUR" or it.get("is_reserved") or it.get("is_closed"):
             continue
         try:
-            out.append({"precio": float(v), "titulo": it.get("title") or "", "fuente": "vinted",
-                        "url": it.get("url")})
+            out.append({"precio": float(str(v).replace(",", ".")), "titulo": it.get("title") or "",
+                        "fuente": "vinted", "url": it.get("url")})
         except (TypeError, ValueError):
             pass
     return out
 
 
 def precios_vinted(q, cfg):
-    url = "https://www.vinted.es/api/v2/catalog/items?" + urllib.parse.urlencode(
-        {"search_text": q, "per_page": 96, "order": "relevance"})
+    # desde sep. 2026 la búsqueda está en api.vinted.es/svc-catalogue/items, con el token de la
+    # cookie access_token_web como Bearer y la cookie anon_id en x-anon-id (sin filtros vacíos)
+    url = "https://api.vinted.es/svc-catalogue/items?" + urllib.parse.urlencode(
+        {"search_text": q, "page": 1, "per_page": 96, "order": "relevance", "currency": "EUR"})
     for intento in (0, 1):
-        op = _vinted_opener(nueva=bool(intento))
-        req = urllib.request.Request(url, headers={"Accept": "application/json, text/plain, */*",
-                                                   "Referer": "https://www.vinted.es/catalog"})
+        op, cj = _vinted_sesion(nueva=bool(intento))
+        galletas = {c.name: c.value for c in cj}
+        cab = {"Accept": "application/json, text/plain, */*", "Origin": "https://www.vinted.es",
+               "Referer": "https://www.vinted.es/catalog?search_text=" + urllib.parse.quote(q)}
+        if galletas.get("access_token_web"):
+            cab["Authorization"] = "Bearer " + galletas["access_token_web"]
+        if galletas.get("anon_id"):
+            cab["x-anon-id"] = galletas["anon_id"]
         try:
-            with op.open(req, timeout=30) as r:
+            with op.open(urllib.request.Request(url, headers=cab), timeout=30) as r:
                 return _items_vinted(json.loads(r.read().decode()))
         except urllib.error.HTTPError as e:
             if e.code in (401, 403) and not intento:
-                continue  # sesión caducada: se pide otra
+                continue  # token caducado: nueva sesión y otro intento
             raise
     return []
 
@@ -976,14 +1000,43 @@ def _items_ebay_vendidos(html):
     return out
 
 
+_ebay_web = {"op": None, "t": 0.0}
+CAB_NAVEGADOR = [("User-Agent", UA_WEB), ("Accept-Language", "es-ES,es;q=0.9,en;q=0.8"),
+                 ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
+                 ("Upgrade-Insecure-Requests", "1"), ("Sec-Fetch-Dest", "document"), ("Sec-Fetch-Mode", "navigate"),
+                 ("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-User", "?1")]
+
+
+def _ebay_sesion(nueva=False):
+    """Como un navegador: entra primero en la portada para recoger las cookies de eBay."""
+    if _ebay_web["op"] and not nueva and time.time() - _ebay_web["t"] < 3600:
+        return _ebay_web["op"]
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    op.addheaders = CAB_NAVEGADOR
+    try:
+        op.open("https://www.ebay.es/", timeout=30).read()
+    except urllib.error.HTTPError:
+        pass  # aunque la portada falle, se intenta la búsqueda
+    _ebay_web.update(op=op, t=time.time())
+    return op
+
+
 def precios_ebay_vendidos(q, cfg):
     params = {"_nkw": q, "LH_Sold": "1", "LH_Complete": "1", "_ipg": "120", "_sop": "13"}
-    req = urllib.request.Request("https://www.ebay.es/sch/i.html?" + urllib.parse.urlencode(params),
-                                 headers={"User-Agent": UA_WEB, "Accept-Language": "es-ES,es;q=0.9",
-                                          "Accept": "text/html,application/xhtml+xml"})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        html = r.read().decode("utf-8", "replace")
-    return _items_ebay_vendidos(html)
+    url = "https://www.ebay.es/sch/i.html?" + urllib.parse.urlencode(params)
+    for intento in (0, 1):
+        op = _ebay_sesion(nueva=bool(intento))
+        try:
+            with op.open(urllib.request.Request(url, headers={"Referer": "https://www.ebay.es/"}), timeout=40) as r:
+                html = r.read().decode("utf-8", "replace")
+            return _items_ebay_vendidos(html)
+        except urllib.error.HTTPError as e:
+            if e.code == 403 and not intento:
+                continue
+            if e.code == 403:
+                raise RuntimeError("eBay bloquea la lectura de vendidos desde la Pi (403, antibots)")
+            raise
+    return []
 
 
 def imagen_pieza(p):
