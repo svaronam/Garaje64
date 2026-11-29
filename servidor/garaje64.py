@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -474,6 +474,11 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _
                              "Vuelve a probar en unos minutos" + ("." if respaldo else
                              " o pon un modelo de respaldo en Ajustes."))
         if e.code == 429:
+            # cuota agotada en este modelo: cada modelo tiene la suya, así que se prueba el de respaldo
+            respaldo = (cfg.get("gemini_respaldo") or "").strip()
+            if respaldo and respaldo != modelo and not _modelo:
+                print(f"[gemini] cuota de {modelo} agotada; pruebo {respaldo}", flush=True)
+                return gemini_identificar(img_b64, mime, **{**sigue, "_modelo": respaldo}, _intento=_intento)
             raise ValueError(mensaje_cuota(cuerpo, modelo))
         raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
     except (TimeoutError, OSError) as e:
