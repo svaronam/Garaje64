@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -43,7 +43,7 @@ DEFAULT_CONFIG = {
     # Tasación diaria (cartera)
     "tasacion_auto": True,
     "hora_tasacion": "04:30",
-    "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_vendidos", "ebay_imagen"],
+    "fuentes_precio": ["wallapop", "vinted", "ebay", "ebay_imagen"],  # ebay_vendidos: bloqueado por antibots desde la Pi 3
     "catalogo_wikis": False,   # False = el catálogo solo tiene los modelos que subes tú
     "peso_vendidos": 2,
     "solo_embalado": True,     # descarta anuncios de coches sueltos al tasar        # una venta cerrada cuenta como N anuncios
@@ -53,7 +53,7 @@ DEFAULT_CONFIG = {
     "pausa_tasacion": 4,       # segundos entre búsquedas
     "ubicacion": [40.4168, -3.7038],
     "ultima_tasacion": "",
-    "config_version": 2,
+    "config_version": 3,
     # Fuentes del catálogo: wikis MediaWiki con listas por año.
     # {anio} se sustituye por cada año del rango.
     "fuentes": [
@@ -85,6 +85,11 @@ def load_config():
                 if "ebay" in fp and "ebay_imagen" not in fp:
                     fp.append("ebay_imagen")
                 cfg["fuentes_precio"], cfg["config_version"] = fp, 2
+                with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+            if int(cfg.get("config_version", 1)) < 3:  # v0.3.4: eBay vendidos desactivado (antibots)
+                cfg["fuentes_precio"] = [x for x in (cfg.get("fuentes_precio") or []) if x != "ebay_vendidos"]
+                cfg["config_version"] = 3
                 with open(CONFIG_PATH, "w", encoding="utf-8") as f:
                     json.dump(cfg, f, ensure_ascii=False, indent=2)
         else:
