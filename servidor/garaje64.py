@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1673,7 +1673,13 @@ class H(BaseHTTPRequestHandler):
                     cols = ",".join(datos)
                     cur = con.execute(f"INSERT INTO piezas ({cols}) VALUES ({','.join('?' * len(datos))})",
                                       list(datos.values()))
-                return self._json({"id": cur.lastrowid})
+                nuevo_id = cur.lastrowid
+                # pieza nueva en el garaje: se tasa ya, en segundo plano, sin esperar a la noche
+                tasando = False
+                if datos["estado"] == "garaje" and datos.get("tasar", 1) != 0 and not TASA["activo"]:
+                    threading.Thread(target=tasar_todo, args=(nuevo_id,), daemon=True).start()
+                    tasando = True
+                return self._json({"id": nuevo_id, "tasando": tasando})
 
         mt = re.fullmatch(r"/api/piezas/(\d+)", p)
         if mt:
