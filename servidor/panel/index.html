@@ -201,8 +201,9 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
       <input id="aKey" placeholder="AIza…" autocomplete="off">
       <div class="two">
         <div><label>Modelo</label><input id="aModelo"></div>
-        <div><label>Moneda</label><input id="aMoneda"></div>
+        <div><label>Modelo de respaldo (si está saturado)</label><input id="aRespaldo" placeholder="Opcional"></div>
       </div>
+      <div class="two"><div><label>Moneda</label><input id="aMoneda"></div></div>
       <div style="margin-top:12px"><button class="btn p" id="bGuardar">Guardar</button></div>
     </div>
     <div class="box">
@@ -723,12 +724,12 @@ $('#xJson').onclick=()=>{$('#mExport').classList.remove('on');descargar('/api/ex
 
 /* ---------- ajustes e importación ---------- */
 async function cargarAjustes(){
-  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aFS').checked=(a.fuentes_precio||[]).includes('ebay_vendidos');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');$('#aFI').checked=(a.fuentes_precio||[]).includes('ebay_imagen');$('#boxCat').classList.toggle('hide',!a.catalogo_wikis);$('#txtWikis').classList.toggle('hide',!a.catalogo_wikis);$('#boxImportados').classList.toggle('hide',!a.importados||a.catalogo_wikis);$('#txtImportados').textContent=`Tu catálogo tiene ${a.importados} modelos importados de las wikis. Bórralos para quedarte solo con los que subes tú; tus piezas no se tocan.`;
+  try{const a=await api('/api/ajustes');$('#aKey').value=a.gemini_api_key||'';$('#aModelo').value=a.gemini_modelo||'';$('#aRespaldo').value=a.gemini_respaldo||'';$('#aMoneda').value=a.moneda||'€';$('#aTasAuto').value=a.tasacion_auto?'1':'0';$('#aTasHora').value=a.hora_tasacion||'04:30';$('#aFW').checked=(a.fuentes_precio||[]).includes('wallapop');$('#aFE').checked=(a.fuentes_precio||[]).includes('ebay');$('#aFV').checked=(a.fuentes_precio||[]).includes('vinted');$('#aFS').checked=(a.fuentes_precio||[]).includes('ebay_vendidos');$('#aEbayId').value=a.ebay_app_id||'';$('#aEbayCert').value=a.ebay_cert_id||'';$('#aSuav').value=String(a.suavizado??0.5).replace('.',',');$('#aFI').checked=(a.fuentes_precio||[]).includes('ebay_imagen');$('#boxCat').classList.toggle('hide',!a.catalogo_wikis);$('#txtWikis').classList.toggle('hide',!a.catalogo_wikis);$('#boxImportados').classList.toggle('hide',!a.importados||a.catalogo_wikis);$('#txtImportados').textContent=`Tu catálogo tiene ${a.importados} modelos importados de las wikis. Bórralos para quedarte solo con los que subes tú; tus piezas no se tocan.`;
     $('#iMarca').innerHTML='<option value="">Todas las fuentes</option>'+(a.fuentes||[]).map(f=>`<option>${esc(f.marca)}</option>`).join('');}catch(e){toast(e.message)}
   pollImport();
 }
 $('#bGuardar2').onclick=()=>$('#bGuardar').click();
-$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay',$('#aFS').checked&&'ebay_vendidos',$('#aFI').checked&&'ebay_imagen'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
+$('#bGuardar').onclick=async()=>{try{await api('/api/ajustes',{method:'POST',body:{gemini_api_key:$('#aKey').value,gemini_modelo:$('#aModelo').value,gemini_respaldo:$('#aRespaldo').value,moneda:$('#aMoneda').value,tasacion_auto:$('#aTasAuto').value==='1',hora_tasacion:$('#aTasHora').value,fuentes_precio:[$('#aFW').checked&&'wallapop',$('#aFV').checked&&'vinted',$('#aFE').checked&&'ebay',$('#aFS').checked&&'ebay_vendidos',$('#aFI').checked&&'ebay_imagen'].filter(Boolean),ebay_app_id:$('#aEbayId').value,ebay_cert_id:$('#aEbayCert').value,suavizado:$('#aSuav').value}});MONEDA=$('#aMoneda').value||'€';toast('Ajustes guardados');cargarAjustes()}catch(e){toast(e.message)}};
 $('#bImportar').onclick=async()=>{try{await api('/api/importar',{method:'POST',body:{marca:$('#iMarca').value,anio:$('#iAnio').value}});toast('Importación iniciada');setTimeout(pollImport,800)}catch(e){toast(e.message)}};
 async function pollImport(){
   let s; try{s=await api('/api/importar')}catch(e){return}

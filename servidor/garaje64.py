@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.9"
+VERSION = "0.3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
     "puerto": 8796,
     "gemini_api_key": "",
     "gemini_modelo": "gemini-3.8-flash",
+    "gemini_respaldo": "",          # modelo alternativo si el principal está saturado (503)
     "gemini_razonamiento": "low",   # que piense poco: para leer un blister basta y responde antes
     "gemini_timeout": 120,
     "moneda": "€",
@@ -408,12 +409,17 @@ del coche solo para confirmar o desempatar. Responde SOLO con JSON con estas cla
  "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
 
 
-def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True):
+SATURADO = (500, 502, 503, 504)
+PAUSAS_SATURADO = (3, 6, 12)  # segundos entre reintentos si Gemini está saturado
+
+
+def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _modelo=None, _intento=0):
     cfg = load_config()
     key = cfg.get("gemini_api_key", "").strip()
     if not key:
         raise ValueError("Falta la API key de Gemini (pestaña Ajustes)")
-    modelo = cfg.get("gemini_modelo") or DEFAULT_CONFIG["gemini_modelo"]
+    modelo = _modelo or cfg.get("gemini_modelo") or DEFAULT_CONFIG["gemini_modelo"]
+    sigue = dict(_reintento=_reintento, _con_razonamiento=_con_razonamiento, _modelo=_modelo)
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{modelo}:generateContent")
     body = {
@@ -436,15 +442,28 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True):
     except urllib.error.HTTPError as e:
         cuerpo = e.read().decode(errors="replace")
         if e.code == 400 and _con_razonamiento and re.search(r"thinking", cuerpo, re.I):
-            return gemini_identificar(img_b64, mime, _reintento, _con_razonamiento=False)  # modelo sin esa opción
+            return gemini_identificar(img_b64, mime, **{**sigue, "_con_razonamiento": False},
+                                      _intento=_intento)  # modelo sin esa opción
         # modelo retirado: Google indica cuál usar; se cambia solo y se reintenta una vez
         m = re.search(r"use (?:models/)?(gemini-[\w.\-]+)", cuerpo) if e.code in (400, 404) else None
-        if m and _reintento and m.group(1).rstrip(".") != modelo:
+        if m and _reintento and not _modelo and m.group(1).rstrip(".") != modelo:
             cfg = load_config()
             cfg["gemini_modelo"] = m.group(1).rstrip(".")
             save_config(cfg)
             print(f"[gemini] modelo {modelo} retirado; paso a {cfg['gemini_modelo']}", flush=True)
-            return gemini_identificar(img_b64, mime, _reintento=False, _con_razonamiento=_con_razonamiento)
+            return gemini_identificar(img_b64, mime, **{**sigue, "_reintento": False})
+        if e.code in SATURADO:
+            if _intento < len(PAUSAS_SATURADO):  # saturado: esperar y reintentar
+                print(f"[gemini] {modelo} saturado ({e.code}); reintento en {PAUSAS_SATURADO[_intento]} s", flush=True)
+                time.sleep(PAUSAS_SATURADO[_intento])
+                return gemini_identificar(img_b64, mime, **sigue, _intento=_intento + 1)
+            respaldo = (cfg.get("gemini_respaldo") or "").strip()
+            if respaldo and respaldo != modelo:  # sigue saturado: probar el modelo de respaldo
+                print(f"[gemini] {modelo} sigue saturado; pruebo {respaldo}", flush=True)
+                return gemini_identificar(img_b64, mime, **{**sigue, "_modelo": respaldo}, _intento=1)
+            raise ValueError(f"Gemini ({modelo}) está saturado ahora mismo; es temporal en los servidores de Google. "
+                             "Vuelve a probar en unos minutos" + ("." if respaldo else
+                             " o pon un modelo de respaldo en Ajustes."))
         if e.code == 429:
             raise ValueError(mensaje_cuota(cuerpo, modelo))
         raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
@@ -1792,6 +1811,7 @@ class H(BaseHTTPRequestHandler):
                                    "catalogo_wikis": bool(cfg.get("catalogo_wikis")),
                                    "importados": db().execute("SELECT COUNT(*) FROM catalogo WHERE fuente<>'manual'").fetchone()[0],
                                    "gemini_modelo": cfg.get("gemini_modelo"),
+                                   "gemini_respaldo": cfg.get("gemini_respaldo", ""),
                                    "moneda": cfg.get("moneda"), "fuentes": cfg.get("fuentes"),
                                    "version": VERSION})
             if m == "POST":
@@ -1801,6 +1821,8 @@ class H(BaseHTTPRequestHandler):
                 for k in ("gemini_modelo", "moneda", "hora_tasacion"):
                     if d.get(k):
                         cfg[k] = d[k].strip()
+                if "gemini_respaldo" in d:
+                    cfg["gemini_respaldo"] = (d["gemini_respaldo"] or "").strip()
                 if d.get("ebay_cert_id") and not d["ebay_cert_id"].startswith("••••"):
                     cfg["ebay_cert_id"] = d["ebay_cert_id"].strip()
                 if "ebay_app_id" in d:
