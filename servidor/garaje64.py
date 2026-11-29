@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1179,18 +1179,32 @@ RUIDO = re.compile(r"\b(lote|lot|pack|bundle|set de|coleccion completa|\d{1,3} ?
 SUELTO = re.compile(r"\b(suelt[oa]s?|loose|unboxed|sin (?:blister|blíster|caja|carta|cart[oó]n|embalaje|packaging)"
                     r"|out of (?:box|package|blister)|no (?:box|package|blister)|ohne (?:ovp|blister|karton|verpackung)"
                     r"|lose|sans (?:boite|boîte|blister)|sfus[oi]|senza (?:scatola|blister))\b", re.I)
-VARIANTE = re.compile(r"\b(sth|\$th|super ?treasure|treasure ?hunt|t ?hunt|rlc|chase|zamac)\b", re.I)
+VARIANTE = re.compile(r"\b(sth|\$th|super ?treasure|treasure ?hunt|t ?hunt|rlc|red ?line ?club|chase|zamac"
+                      r"|elite ?64|mattel ?creations)\b", re.I)
+# ediciones de coleccionista: si la pieza es una, el anuncio tiene que decirlo (si no, es el básico de 5 €)
+PREMIUM = re.compile(r"\b(rlc|red ?line ?club|mattel ?creations|creations exclusive|elite ?64)\b", re.I)
+STH = re.compile(r"\b(sth|\$th|super ?treasure)\b", re.I)
+
+
+def edicion(p):
+    """'super treasure hunt', 'elite 64', 'rlc' o '' según etiquetas, serie y nombre de la pieza."""
+    txt = " ".join(str(p.get(k) or "") for k in ("etiquetas", "serie", "nombre")).lower()
+    if STH.search(txt):
+        return "super treasure hunt"
+    if re.search(r"\belite ?64\b", txt):
+        return "elite 64"
+    if PREMIUM.search(txt):
+        return "rlc"
+    return ""
 STOP = {"the", "and", "con", "del", "los", "las", "hot", "wheels", "matchbox", "diecast", "escala", "164"}
 
 
 def consulta_auto(p):
     q = f"{p.get('marca') or ''} {p.get('nombre') or ''}"
     q = re.sub(r"[()\[\]\"“”]", " ", q)
-    et = (p.get("etiquetas") or "").lower()
-    if "super treasure" in et or re.search(r"\bsth\b", et):
-        q += " super treasure hunt"
-    elif "rlc" in et:
-        q += " rlc"
+    ed = edicion(p)
+    if ed and ed not in normal(q):
+        q += " " + ed
     return re.sub(r"\s+", " ", q).strip()
 
 
@@ -1208,6 +1222,11 @@ def relevantes(items, referencia, marca, umbral=0.6, solo_embalado=True):
         # las variantes caras (TH, STH, RLC...) solo cuentan si la pieza lo es
         variante = VARIANTE.search(it["titulo"])
         if variante and not VARIANTE.search(ref):
+            continue
+        # y al revés: si la pieza es RLC/Elite/STH, el anuncio tiene que serlo también
+        if STH.search(ref) and not STH.search(it["titulo"]):
+            continue
+        if PREMIUM.search(ref) and not PREMIUM.search(it["titulo"]):
             continue
         tt = normal(it["titulo"])
         palabras = set(tt.split())
@@ -1271,10 +1290,20 @@ def tasar_pieza(p, cfg):
 
 def guardar_cotizacion(p, r, cfg):
     res = r.get("resumen")
+    prev = p.get("valor_mercado")
+    with db() as con:  # si ha cambiado la búsqueda, el valor anterior era de otra cosa: no vale
+        ult = con.execute("SELECT consulta FROM cotizaciones WHERE pieza_id=? AND fecha<=? "
+                          "ORDER BY fecha DESC LIMIT 1", (p["id"], hoy())).fetchone()
+    if ult and (ult[0] or "").lower() != (r.get("consulta") or "").lower():
+        prev = None
+        if not res or res["muestras"] < 2:  # y sin datos nuevos, mejor sin tasar que mal tasada
+            with _db_lock, db() as con:
+                con.execute("UPDATE piezas SET valor_mercado=NULL, valor_mercado_fecha=NULL WHERE id=?", (p["id"],))
+                con.execute("DELETE FROM cotizaciones WHERE pieza_id=? AND fecha=?", (p["id"], hoy()))
+            return None
     if not res or res["muestras"] < 2:
         return None
     s = min(0.95, max(0.0, float(cfg.get("suavizado", 0.5) or 0)))
-    prev = p.get("valor_mercado")
     nuevo = res["mediana"] if prev is None else round(prev * s + res["mediana"] * (1 - s), 2)
     with _db_lock, db() as con:
         con.execute("""INSERT OR REPLACE INTO cotizaciones
