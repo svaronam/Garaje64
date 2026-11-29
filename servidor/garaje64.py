@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")

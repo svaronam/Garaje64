@@ -20,10 +20,13 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 16px 8p
 main{padding:12px 16px 110px;max-width:900px;margin:0 auto}
 nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);
   display:flex;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+nav{display:grid!important;grid-template-columns:1fr 1fr 74px 1fr 1fr;align-items:end}
+.hmas{flex:none;width:38px;height:38px;margin:-6px -8px -6px 2px;border:0;border-radius:50%;background:none;color:var(--dim);display:grid;place-items:center;padding:0;cursor:pointer}
+.hmas svg{width:22px;height:22px}.hmas.on{color:var(--acc)}.hmas:active{background:var(--panel2)}
 nav button{flex:1;background:none;border:0;color:var(--dim);font:600 11px system-ui;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0}
 nav button svg{width:22px;height:22px}
 nav button.on{color:var(--acc)}
-nav .scan{flex:none;width:58px;height:58px;margin-top:-26px;border-radius:50%;background:var(--acc);color:#1a0d00;box-shadow:0 4px 16px #0008;justify-content:center}
+nav .scan{flex:none;justify-self:center;width:58px;height:58px;margin-top:-26px;border-radius:50%;background:var(--acc);color:#1a0d00;box-shadow:0 4px 16px #0008;justify-content:center}
 nav .scan svg{width:28px;height:28px}
 nav .scan.on{color:#1a0d00;box-shadow:0 0 0 4px #ff7a1a55,0 4px 16px #0008}
 h2{font-size:17px;margin:4px 0 12px}
@@ -146,6 +149,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <svg width="30" height="30" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ff7a1a"/><path d="M10 38c2-8 8-12 16-13l6-6h12l7 7c4 1 6 4 6 8v4H10z" fill="#1a0d00"/><circle cx="21" cy="42" r="6" fill="#14161a" stroke="#ffb066" stroke-width="3"/><circle cx="45" cy="42" r="6" fill="#14161a" stroke="#ffb066" stroke-width="3"/></svg>
     <span id="title">Garaje</span>
     <small id="ver"></small>
+    <button class="hmas" data-tab="mas" aria-label="Más opciones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
   </div>
 </header>
 
@@ -294,7 +298,6 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
   <button data-tab="escanear" class="scan" aria-label="Escanear"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/><circle cx="12" cy="12" r="3.5"/></svg></button>
   <button data-tab="cartera"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/></svg>Cartera</button>
   <button data-tab="catalogo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Catálogo</button>
-  <button data-tab="mas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>Más</button>
 </nav>
 
 <!-- menú Más -->
@@ -435,7 +438,7 @@ const TITULOS={garaje:'Garaje',wishlist:'Wishlist',venta:'Repetidos y venta',cat
 function ir(tab){
   if(tab==='mas'){$('#mMas').classList.add('on');return}
   TAB=tab; $('#mMas').classList.remove('on');
-  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['venta','stats','ajustes'].includes(tab)&&b.dataset.tab==='mas')));
+  $$('nav button,.hmas').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['venta','stats','ajustes'].includes(tab)&&b.dataset.tab==='mas')));
   $('#title').textContent=TITULOS[tab];
   $$('main>section').forEach(s=>s.classList.add('hide'));
   if(['garaje','wishlist','venta'].includes(tab)){$('#v-piezas').classList.remove('hide');if(tab!=='garaje'&&PEND){PEND='';$$('#fpend .chip').forEach(x=>x.classList.remove('on'))}$('#fpend').classList.toggle('hide',tab!=='garaje');cargarFacetas();cargarPiezas()}
@@ -447,7 +450,7 @@ function ir(tab){
   $('#bNueva').classList.toggle('hide',tab==='venta');
   window.scrollTo(0,0);
 }
-$$('nav button').forEach(b=>b.onclick=()=>ir(b.dataset.tab));
+$$('nav button,.hmas').forEach(b=>b.onclick=()=>ir(b.dataset.tab));
 $$('#mMas .it').forEach(i=>i.onclick=()=>ir(i.dataset.go));
 $$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('on')}));
 
