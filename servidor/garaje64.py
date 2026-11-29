@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -53,6 +53,9 @@ DEFAULT_CONFIG = {
     "pausa_tasacion": 4,       # segundos entre búsquedas
     "ubicacion": [40.4168, -3.7038],
     "ultima_tasacion": "",
+    # Pi Monitor (pi-agent en la misma Pi): latido cada minuto y avisos de la tasación
+    "pihub_url": "http://127.0.0.1:8790",
+    "pihub_unit": "garaje64.service",
     "config_version": 3,
     # Fuentes del catálogo: wikis MediaWiki con listas por año.
     # {anio} se sustituye por cada año del rango.
@@ -1247,7 +1250,7 @@ def tasar_todo(solo_id=None):
         TASA["total"] = len(ps)
         if not cfg.get("fuentes_precio"):
             log_tasa("No hay fuentes de precio activadas (Ajustes)")
-        cache = {}
+        cache, fuentes_con_error = {}, set()
         for n, p in enumerate(ps):
             clave = (((p.get("busqueda") or "").strip() or consulta_auto(p)).lower(),
                      p.get("foto") or p.get("catalogo_id"))
@@ -1259,6 +1262,7 @@ def tasar_todo(solo_id=None):
             nuevo = guardar_cotizacion(p, r, cfg)
             for e in r["errores"]:
                 log_tasa(f"{p['nombre']}: error {e}")
+                fuentes_con_error.add(e.split(":")[0])
             if nuevo is None:
                 log_tasa(f"{p['nombre']}: sin anuncios suficientes ({r['consulta']})")
             else:
@@ -1272,10 +1276,61 @@ def tasar_todo(solo_id=None):
     except Exception as e:
         log_tasa("Error: " + repr(e))
         traceback.print_exc()
+        if not solo_id:
+            aviso_pihub("Garaje64: la tasación ha fallado", repr(e)[:300], 4)
+        solo_id = solo_id or -1  # ya avisado
     finally:
         foto_diaria()
         TASA.update(activo=False, fin=time.time())
         log_tasa("Tasación terminada")
+    if not solo_id:
+        try:
+            aviso_tasacion(len(ps), fuentes_con_error)
+        except Exception:
+            traceback.print_exc()
+
+
+# ---------------------------------------------------------- Pi Monitor
+def _pihub(ruta, datos):
+    cfg = load_config()
+    base = (cfg.get("pihub_url") or "").rstrip("/")
+    if not base:
+        return None
+    req = urllib.request.Request(base + ruta, data=json.dumps(datos).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read().decode() or "{}")
+
+
+def aviso_pihub(titulo, msg, prio=3):
+    """Evento para el feed de Pi Monitor (pi-agent lo acepta desde la propia Pi sin token)."""
+    try:
+        _pihub("/api/evento", {"unit": load_config().get("pihub_unit"), "bot": load_config().get("pihub_unit"),
+                               "titulo": titulo, "msg": msg, "prio": prio, "cat": "diecast"})
+    except Exception as e:
+        print(f"[pihub] no se pudo enviar el aviso: {e}", flush=True)
+
+
+def aviso_tasacion(n_piezas, fuentes_con_error):
+    r = cartera({"rango": "7D"})["resumen"]
+    mon = load_config().get("moneda", "€")
+    eur = lambda v: f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + f" {mon}"
+    signo = lambda v: ("+" if v >= 0 else "−") + eur(abs(v))
+    pct = f" ({r['cambio_dia_pct'] * 100:+.1f} %)".replace(".", ",") if r.get("cambio_dia_pct") is not None else ""
+    msg = f"Hoy {signo(r['cambio_dia'])}{pct} · {r['piezas']} pieza{'s' if r['piezas'] != 1 else ''} · ganancia total {signo(r['ganancia'])}"
+    if fuentes_con_error:
+        msg += " · fuentes con error: " + ", ".join(sorted(fuentes_con_error))
+    aviso_pihub(f"Garaje64: colección {eur(r['valor'])}", msg, 4 if fuentes_con_error else 2)
+
+
+def latidos():
+    """Señal de vida cada minuto para que pi-agent detecte si Garaje64 se cuelga."""
+    while True:
+        try:
+            _pihub("/api/latido", {"unit": load_config().get("pihub_unit")})
+        except Exception:
+            pass  # pi-agent apagado o Garaje64 aún sin enlazar: no es un error de Garaje64
+        time.sleep(60)
 
 
 def planificador():
@@ -1969,6 +2024,7 @@ def main():
     init_db()
     puerto = int(os.environ.get("GARAJE64_PUERTO") or cfg.get("puerto", 8796))
     threading.Thread(target=planificador, daemon=True).start()
+    threading.Thread(target=latidos, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", puerto), H)
     print(f"Garaje64 v{VERSION} escuchando en http://0.0.0.0:{puerto}", flush=True)
     try:
