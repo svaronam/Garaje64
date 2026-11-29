@@ -25,20 +25,55 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 
+private const val MAX_FOTOS = 12
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var web: WebView
     private var callbackFotos: ValueCallback<Array<Uri>>? = null
     private var uriCamara: Uri? = null
+    private var fichCamara: File? = null
+    private var varias = false                    // el <input> admite varias fotos
+    private val rafaga = mutableListOf<Uri>()     // fotos hechas seguidas con la cámara
     private val prefs by lazy { getSharedPreferences("garaje64", MODE_PRIVATE) }
 
     private val selectorFoto = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val cb = callbackFotos ?: return@registerForActivityResult
+        // galería: una o varias
+        val elegidas = mutableListOf<Uri>()
+        if (res.resultCode == RESULT_OK) {
+            res.data?.clipData?.let { c -> for (i in 0 until c.itemCount) elegidas += c.getItemAt(i).uri }
+            if (elegidas.isEmpty()) res.data?.data?.let { elegidas += it }
+        }
+        // cámara: si ha hecho la foto, en modo varias se vuelve a abrir para la siguiente
+        val hecha = res.resultCode == RESULT_OK && elegidas.isEmpty() && (fichCamara?.length() ?: 0L) > 0L
+        if (hecha) {
+            rafaga += uriCamara!!
+            if (varias && rafaga.size < MAX_FOTOS) {
+                if (rafaga.size == 1) Toast.makeText(this, "Haz la siguiente foto o pulsa atrás para terminar", Toast.LENGTH_LONG).show()
+                lanzarCamara()
+                return@registerForActivityResult
+            }
+        }
+        val total = (rafaga + elegidas).take(MAX_FOTOS)
+        rafaga.clear()
         callbackFotos = null
-        if (res.resultCode != RESULT_OK) { cb.onReceiveValue(null); return@registerForActivityResult }
-        val datos = res.data?.data
-        val uri = datos ?: uriCamara
-        cb.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        cb.onReceiveValue(if (total.isEmpty()) null else total.toTypedArray())
+    }
+
+    private fun intentCamara(): Intent {
+        val f = File(cacheDir, "foto_${System.currentTimeMillis()}.jpg")
+        fichCamara = f
+        uriCamara = FileProvider.getUriForFile(this, "$packageName.archivos", f)
+        return Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uriCamara)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    }
+
+    private fun lanzarCamara() {
+        try { selectorFoto.launch(intentCamara()) } catch (e: Exception) {
+            val total = rafaga.toList(); rafaga.clear()
+            callbackFotos?.onReceiveValue(if (total.isEmpty()) null else total.toTypedArray()); callbackFotos = null
+        }
     }
 
     private val permisoCamara = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -65,6 +100,8 @@ class MainActivity : ComponentActivity() {
                 override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
                     callbackFotos?.onReceiveValue(null)
                     callbackFotos = cb
+                    varias = p.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                    rafaga.clear()
                     if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                         permisoCamara.launch(Manifest.permission.CAMERA)
                     } else abrirSelector()
@@ -91,13 +128,12 @@ class MainActivity : ComponentActivity() {
     private fun abrirSelector() {
         val intents = mutableListOf<Intent>()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            val f = File(cacheDir, "foto_${System.currentTimeMillis()}.jpg")
-            uriCamara = FileProvider.getUriForFile(this, "$packageName.archivos", f)
-            intents += Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uriCamara)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        } else uriCamara = null
+            intents += intentCamara()
+        } else { uriCamara = null; fichCamara = null }
         val galeria = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
-        val chooser = Intent.createChooser(galeria, "Foto del coche").putExtra(Intent.EXTRA_INITIAL_INTENTS, intents.toTypedArray())
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, varias)  // en la galería se pueden marcar varias
+        val titulo = if (varias) "Fotos del coche (varias)" else "Foto del coche"
+        val chooser = Intent.createChooser(galeria, titulo).putExtra(Intent.EXTRA_INITIAL_INTENTS, intents.toTypedArray())
         try { selectorFoto.launch(chooser) } catch (e: Exception) { callbackFotos?.onReceiveValue(null); callbackFotos = null }
     }
 

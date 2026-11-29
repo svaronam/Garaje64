@@ -171,11 +171,11 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
   <section id="v-escanear" class="hide">
     <h2>Escanear un coche</h2>
     <p class="muted">Haz una foto de frente al blister o a la caja, con el nombre del modelo bien visible. La IA lo identifica y lo busca en tu catálogo.</p>
-    <div class="photo" id="scanFoto">Pulsa para hacer la foto</div>
-    <input type="file" accept="image/*" capture="environment" id="scanInput" class="hide">
+    <div class="photo" id="scanFoto">Pulsa para hacer las fotos</div>
+    <input type="file" accept="image/*" capture="environment" multiple id="scanInput" class="hide">
     <input type="file" accept="image/*" multiple id="scanMas" class="hide">
     <div class="fstrip hide" id="scanStrip"></div>
-    <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más fotos con «+» (trasera, base…). Solo la ★ se envía a la IA; tócala en otra para cambiarla.</p>
+    <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más con «+» (trasera, base…). Solo la ★ se envía a la IA; toca otra para hacerla principal.</p>
     <div id="scanReid"></div>
     <div id="scanRes"></div>
   </section>
@@ -279,7 +279,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 <div class="modal" id="mEdit"><div class="sheet">
   <h3 id="eTitulo">Pieza</h3>
   <div class="photo" id="eFoto">Añadir foto</div>
-  <input type="file" accept="image/*" capture="environment" id="eInput" class="hide">
+  <input type="file" accept="image/*" capture="environment" multiple id="eInput" class="hide">
   <input type="file" accept="image/*" multiple id="eMas" class="hide">
   <div class="fstrip" id="eStrip"></div>
   <div class="seg" id="eEstado" style="margin-top:10px">
@@ -496,7 +496,7 @@ function pintarEditFotos(){
   tiraFotos($('#eStrip'),EDIT_FOTOS,{cambio:pintarEditFotos,anadir:()=>$('#eMas').click()});
 }
 $('#eFoto').onclick=()=>$('#eInput').click();
-$('#eInput').onchange=async e=>{const n=await leerVarias([...e.target.files],1280);e.target.value='';EDIT_FOTOS.push(...n);pintarEditFotos()};
+$('#eInput').onchange=async e=>{const n=await leerVarias([...e.target.files].slice(0,12-EDIT_FOTOS.length),1280);e.target.value='';EDIT_FOTOS.push(...n);pintarEditFotos()};
 $('#eMas').onchange=async e=>{const n=await leerVarias([...e.target.files].slice(0,12-EDIT_FOTOS.length),1280);e.target.value='';EDIT_FOTOS.push(...n);pintarEditFotos()};
 $('#eCerrar').onclick=()=>$('#mEdit').classList.remove('on');
 $('#bNueva').onclick=()=>abrirEditor(null);
@@ -565,7 +565,7 @@ let SCAN_FOTOS=[], SCAN_HECHA=null;
 const fotosScan=()=>SCAN_FOTOS.map(f=>({data:f.data,src:f.src}));
 function pintarScan(){
   const p=SCAN_FOTOS[0];
-  $('#scanFoto').style.backgroundImage=p?`url('${p.src}')`:'';$('#scanFoto').textContent=p?'':'Pulsa para hacer la foto';
+  $('#scanFoto').style.backgroundImage=p?`url('${p.src}')`:'';$('#scanFoto').textContent=p?'':'Pulsa para hacer las fotos';
   $('#scanStrip').classList.toggle('hide',!SCAN_FOTOS.length);$('#scanAyuda').classList.toggle('hide',!SCAN_FOTOS.length);
   tiraFotos($('#scanStrip'),SCAN_FOTOS,{cambio:pintarScan,anadir:()=>$('#scanMas').click()});
   $('#scanReid').innerHTML=p&&SCAN_HECHA&&p.src!==SCAN_HECHA?'<button class="btn p" style="width:100%;margin-top:8px" id="bReid">Identificar con la foto ★</button>':'';
@@ -573,8 +573,9 @@ function pintarScan(){
 }
 $('#scanFoto').onclick=()=>$('#scanInput').click();  // foto nueva = escaneo nuevo
 $('#scanInput').onchange=async e=>{
-  const f=e.target.files[0]; e.target.value=''; if(!f)return;
-  SCAN_FOTOS=await leerVarias([f],1024); identificar();
+  const fs=[...e.target.files].slice(0,12); e.target.value=''; if(!fs.length)return;
+  // varias de golpe: la primera (a 1024 px, la que va a la IA) es la principal; el resto, galería
+  SCAN_FOTOS=[...await leerVarias(fs.slice(0,1),1024),...await leerVarias(fs.slice(1),1280)]; identificar();
 };
 $('#scanMas').onchange=async e=>{  // fotos extra: no se mandan a la IA
   const n=await leerVarias([...e.target.files].slice(0,12-SCAN_FOTOS.length),1280); e.target.value='';
