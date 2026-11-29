@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -704,6 +704,8 @@ def listar_piezas(qs):
         q += " AND p.anio=?"; args.append(int(qs["anio"]))
     if qs.get("venta") == "1":
         q += " AND (p.en_venta=1 OR p.cantidad>1) AND p.estado='garaje'"
+    if qs.get("pendiente") in PENDIENTES:
+        q += " AND " + PENDIENTES[qs["pendiente"]].replace("{t}", "p.")
     if qs.get("etiqueta"):
         q += " AND lower(p.etiquetas) LIKE ?"; args.append(f"%{qs['etiqueta'].lower()}%")
     if qs.get("q"):
@@ -718,9 +720,17 @@ def listar_piezas(qs):
         return rows(con.execute(q, args))
 
 
+# piezas a las que les falta un dato: sin precio de mercado ni valor manual / sin precio de compra
+PENDIENTES = {"sin_tasar": "{t}valor_mercado IS NULL AND {t}valor_estimado IS NULL",
+              "sin_compra": "{t}precio_pagado IS NULL"}
+
+
 def facetas_piezas(estado):
     out = {}
     with db() as con:
+        for k, cond in PENDIENTES.items():
+            out[k] = con.execute(f"SELECT COUNT(*) FROM piezas WHERE estado=? AND {cond.replace('{t}', '')}",
+                                 (estado,)).fetchone()[0]
         for campo in ("marca", "serie", "anio", "color"):
             out[campo] = [r[0] for r in con.execute(
                 f"SELECT DISTINCT {campo} FROM piezas WHERE estado=? AND {campo} IS NOT NULL "

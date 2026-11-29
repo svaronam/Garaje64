@@ -154,6 +154,10 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
       <button class="chip" data-t="super treasure">STH</button><button class="chip" data-t="rlc">RLC</button>
       <button class="chip" data-t="premium">Premium</button><button class="chip" data-t="elite">Elite 64</button>
     </div>
+    <div class="chips" id="fpend">
+      <button class="chip" data-p="sin_tasar">Sin tasar <b id="nSinTasar"></b></button>
+      <button class="chip" data-p="sin_compra">Sin precio de compra <b id="nSinCompra"></b></button>
+    </div>
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <span class="muted" id="cuenta"></span>
       <span class="row">
@@ -384,7 +388,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-let TAB='garaje', VISTA=localGet('vista')||'grid', TAG='', MONEDA='€', EDIT=null, EDIT_FOTOS=[], EDIT_FALLBACK='', catOff=0;
+let PEND='', TAB='garaje', VISTA=localGet('vista')||'grid', TAG='', MONEDA='€', EDIT=null, EDIT_FOTOS=[], EDIT_FALLBACK='', catOff=0;
 function localGet(k){try{return localStorage.getItem('g64_'+k)}catch(e){return null}}
 function localSet(k,v){try{localStorage.setItem('g64_'+k,v)}catch(e){}}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -417,7 +421,7 @@ function ir(tab){
   $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['venta','stats','ajustes'].includes(tab)&&b.dataset.tab==='mas')));
   $('#title').textContent=TITULOS[tab];
   $$('main>section').forEach(s=>s.classList.add('hide'));
-  if(['garaje','wishlist','venta'].includes(tab)){$('#v-piezas').classList.remove('hide');cargarFacetas();cargarPiezas()}
+  if(['garaje','wishlist','venta'].includes(tab)){$('#v-piezas').classList.remove('hide');if(tab!=='garaje'&&PEND){PEND='';$$('#fpend .chip').forEach(x=>x.classList.remove('on'))}$('#fpend').classList.toggle('hide',tab!=='garaje');cargarFacetas();cargarPiezas()}
   else $('#v-'+tab).classList.remove('hide');
   if(tab==='catalogo')cargarCatalogo(true);
   if(tab==='cartera'){cargarCartera();cargarStats();pollTasar()}
@@ -433,23 +437,24 @@ $$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classLi
 /* ---------- colección ---------- */
 $$('#segVista button').forEach(b=>{b.classList.toggle('on',b.dataset.v===VISTA);b.onclick=()=>{VISTA=b.dataset.v;localSet('vista',VISTA);$$('#segVista button').forEach(x=>x.classList.toggle('on',x===b));cargarPiezas()}});
 $$('#ftags .chip').forEach(c=>{c.classList.toggle('on',c.dataset.t===TAG);c.onclick=()=>{TAG=c.dataset.t;$$('#ftags .chip').forEach(x=>x.classList.toggle('on',x===c));cargarPiezas()}});
+$$('#fpend .chip').forEach(c=>c.onclick=()=>{PEND=PEND===c.dataset.p?'':c.dataset.p;$$('#fpend .chip').forEach(x=>x.classList.toggle('on',x.dataset.p===PEND));cargarPiezas()});
 let deb; $('#fq').oninput=()=>{clearTimeout(deb);deb=setTimeout(cargarPiezas,250)};
 ['#fmarca','#fanio','#fserie','#forden'].forEach(s=>$(s).onchange=cargarPiezas);
 
 function rellenar(sel,vals,label){const v=$(sel).value;$(sel).innerHTML=`<option value="">${label}</option>`+vals.map(x=>`<option>${esc(x)}</option>`).join('');$(sel).value=vals.map(String).includes(v)?v:''}
 async function cargarFacetas(){
   try{const f=await api('/api/piezas/facetas?estado='+(TAB==='wishlist'?'wishlist':'garaje'));
-    rellenar('#fmarca',f.marca,'Todas las marcas');rellenar('#fanio',f.anio,'Todos los años');rellenar('#fserie',f.serie,'Todas las series');}catch(e){}
+    $('#nSinTasar').textContent=f.sin_tasar?'· '+f.sin_tasar:'';$('#nSinCompra').textContent=f.sin_compra?'· '+f.sin_compra:'';rellenar('#fmarca',f.marca,'Todas las marcas');rellenar('#fanio',f.anio,'Todos los años');rellenar('#fserie',f.serie,'Todas las series');}catch(e){}
 }
 let PIEZAS=[];
 async function cargarPiezas(){
-  const p=new URLSearchParams({estado:TAB==='wishlist'?'wishlist':'garaje',q:$('#fq').value,marca:$('#fmarca').value,anio:$('#fanio').value,serie:$('#fserie').value,orden:$('#forden').value,etiqueta:TAG});
+  const p=new URLSearchParams({estado:TAB==='wishlist'?'wishlist':'garaje',q:$('#fq').value,marca:$('#fmarca').value,anio:$('#fanio').value,serie:$('#fserie').value,orden:$('#forden').value,etiqueta:TAG,pendiente:PEND});
   if(TAB==='venta')p.set('venta','1');
   try{PIEZAS=await api('/api/piezas?'+p)}catch(e){toast(e.message);return}
   const tot=PIEZAS.reduce((a,x)=>a+(x.cantidad||1),0);
   $('#cuenta').textContent=TAB==='venta'?`${PIEZAS.length} modelos con repetidos o en venta`:`${PIEZAS.length} modelos · ${tot} piezas`;
   const cont=$('#piezas');
-  if(!PIEZAS.length){cont.innerHTML=`<div class="empty">${TAB==='wishlist'?'Tu wishlist está vacía.<br>Añade coches desde el catálogo o el escáner.':TAB==='venta'?'No tienes repetidos ni piezas en venta.':'Aún no hay nada aquí.<br>Escanea un coche o búscalo en el catálogo.'}</div>`;return}
+  if(!PIEZAS.length){cont.innerHTML=`<div class="empty">${PEND==='sin_tasar'?'Todo tu garaje tiene precio de mercado o valor puesto.':PEND==='sin_compra'?'Todas tus piezas tienen el precio de compra puesto.':TAB==='wishlist'?'Tu wishlist está vacía.<br>Añade coches desde el catálogo o el escáner.':TAB==='venta'?'No tienes repetidos ni piezas en venta.':'Aún no hay nada aquí.<br>Escanea un coche o búscalo en el catálogo.'}</div>`;return}
   if(VISTA==='list'){
     cont.className='list box';cont.style.padding='0';
     cont.innerHTML=PIEZAS.map(x=>`<div class="it" data-id="${x.id}"><div class="th" style="background-image:url('${esc(imgDe(x))}')"></div>
