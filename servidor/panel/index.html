@@ -117,6 +117,15 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 @keyframes s{to{transform:rotate(360deg)}}
 .hide{display:none!important}
 .muted{color:var(--dim);font-size:13px}
+.lit{display:flex;gap:10px;align-items:center;padding:10px;border-top:1px solid var(--line)}.lit:first-child{border-top:0}
+.lit .th{flex:none;width:54px;height:72px;border-radius:8px;background:#0d0f12 center/cover;cursor:pointer}
+.lit .t{flex:1;min-width:0}.lit .t b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lit .t .muted{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lit .ac{display:flex;flex-direction:column;gap:6px;flex:none}.lit .ac .btn{padding:6px 10px;font-size:12px}
+.lit.nuevo{animation:flash 1.2s ease-out}
+.est{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim)}
+.est .mini{width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:gira .8s linear infinite}
+#nLote:not(:empty){background:#0004;border-radius:8px;padding:0 6px;margin-left:4px}
 .seg{display:flex;background:var(--panel2);border-radius:10px;padding:3px;margin-bottom:10px}
 .seg button{flex:1;background:none;border:0;color:var(--dim);padding:8px;border-radius:8px;font:600 13px system-ui}
 .seg button.on{background:var(--acc);color:#1a0d00}
@@ -205,6 +214,17 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
   </section>
 
   <section id="v-escanear" class="hide">
+    <div class="seg" id="scanModo"><button data-m="uno" class="on">Uno a uno</button><button data-m="lote">Por lotes <span id="nLote"></span></button></div>
+    <div id="scanLote" class="hide">
+      <h2>Escanear por lotes</h2>
+      <p class="muted">Haz una foto por coche, de frente y con el nombre visible. Se identifican solas en segundo plano, una tras otra, aunque cierres la app. Luego las revisas y las añades.</p>
+      <div class="row"><button class="btn p" id="lCam" style="flex:1">Hacer fotos</button><button class="btn" id="lGal" style="flex:1">Elegir de la galería</button></div>
+      <input type="file" accept="image/*" capture="environment" multiple id="lCamIn" class="hide">
+      <input type="file" accept="image/*" multiple id="lGalIn" class="hide">
+      <div id="lEstado"></div>
+      <div id="lLista"></div>
+    </div>
+    <div id="scanUno">
     <h2>Escanear un coche</h2>
     <p class="muted">Haz una foto de frente al blister o a la caja, con el nombre del modelo bien visible. La IA lo identifica y lo busca en tu catálogo.</p>
     <div class="photo" id="scanFoto">Pulsa para hacer las fotos</div>
@@ -214,6 +234,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más con «+» (trasera, base…). Solo la ★ se envía a la IA; toca otra para hacerla principal o mantenla pulsada para moverla.</p>
     <div id="scanReid"></div>
     <div id="scanRes"></div>
+    </div>
   </section>
 
   <section id="v-cartera" class="hide">
@@ -447,6 +468,7 @@ function ir(tab){
   if(tab==='catalogo')cargarCatalogo(true);
   if(tab==='cartera'){cargarCartera();cargarStats();pollTasar()}
   if(tab==='ajustes')cargarAjustes();
+  if(tab==='escanear')cargarLote();
   $('#bShare').classList.toggle('hide',tab!=='wishlist');
   $('#bNueva').classList.toggle('hide',tab==='venta');
   window.scrollTo(0,0);
@@ -535,12 +557,12 @@ function abrirEditor(p,pre={}){
   setEstado(d.estado);
   if(p){let ex=[];try{ex=JSON.parse(p.fotos_extra||'[]')}catch(e){}
     EDIT_FOTOS=[p.foto,...ex].filter(Boolean).map(n=>({archivo:n,src:'/fotos/'+n}))}
-  else EDIT_FOTOS=(d.fotos||(d.foto_data?[{data:d.foto_data}]:[])).map(f=>({data:f.data,src:f.src||f.data}));
+  else EDIT_FOTOS=(d.fotos||(d.foto_data?[{data:d.foto_data}]:[])).map(f=>f.archivo?{archivo:f.archivo,src:'/fotos/'+f.archivo}:{data:f.data,src:f.src||f.data});
   EDIT_FALLBACK=EDIT_FOTOS.length?'':(p?(p.cat_imagen||''):imgDe(d));
   pintarEditFotos();
   $('#eBorrar').classList.toggle('hide',!p);
   $('#eVentaTools').classList.toggle('hide',!p||d.estado!=='garaje');
-  $('#mEdit').dataset.cat=d.catalogo_id||'';$('#mEdit').dataset.nuevoCat='';
+  $('#mEdit').dataset.cat=d.catalogo_id||'';$('#mEdit').dataset.nuevoCat='';$('#mEdit').dataset.lote=(!p&&pre.lote_id)||'';
   $('#mEdit').classList.add('on');
 }
 function setEstado(e){$$('#eEstado button').forEach(b=>b.classList.toggle('on',b.dataset.e===e));$('#mEdit').dataset.estado=e;$('#eVentaRow').classList.toggle('hide',e!=='garaje')}
@@ -658,9 +680,9 @@ $('#eGuardar').onclick=async()=>{
     else{
       if($('#mEdit').dataset.nuevoCat==='1'){if(!b.marca.trim())return toast('Para el catálogo hace falta la marca');
         const c=await api('/api/catalogo',{method:'POST',body:{marca:b.marca,nombre:b.nombre,anio:b.anio,serie:b.serie,color:b.color}});if(c.id)$('#mEdit').dataset.cat=c.id}
-      if($('#mEdit').dataset.cat)b.catalogo_id=$('#mEdit').dataset.cat;const r=await api('/api/piezas',{method:'POST',body:b});if(r.sumado)toast('Ya lo tenías: sumado ×1');else if(r.tasando)setTimeout(()=>toast('Tasando la pieza nueva…'),900)}
+      if($('#mEdit').dataset.cat)b.catalogo_id=$('#mEdit').dataset.cat;if($('#mEdit').dataset.lote)b.lote_id=$('#mEdit').dataset.lote;const r=await api('/api/piezas',{method:'POST',body:b});if(r.sumado)toast('Ya lo tenías: sumado ×1');else if(r.tasando)setTimeout(()=>toast('Tasando la pieza nueva…'),900)}
     $('#mEdit').classList.remove('on');toast('Guardado');
-    if(['garaje','wishlist','venta'].includes(TAB)){cargarFacetas();cargarPiezas()} else if(TAB==='catalogo')cargarCatalogo(true); else if(TAB==='cartera'){cargarCartera();cargarStats()}
+    if(['garaje','wishlist','venta'].includes(TAB)){cargarFacetas();cargarPiezas()} else if(TAB==='escanear'&&b.lote_id)cargarLote(); else if(TAB==='catalogo')cargarCatalogo(true); else if(TAB==='cartera'){cargarCartera();cargarStats()}
   }catch(e){toast(e.message)}
 };
 $('#eBorrar').onclick=async()=>{if(!EDIT||!confirm('¿Borrar esta pieza?'))return;try{await api('/api/piezas/'+EDIT.id,{method:'DELETE'});$('#mEdit').classList.remove('on');toast('Borrada');cargarPiezas()}catch(e){toast(e.message)}};
@@ -754,6 +776,70 @@ async function identificar(){
       g.querySelectorAll('[data-wish]').forEach(b=>b.onclick=async()=>{const c=buscaCat(b.dataset.wish);try{await api('/api/piezas',{method:'POST',body:{...desdeCat(c),estado:'wishlist'}});toast('Añadido a la wishlist');b.textContent='♥'}catch(e){toast(e.message)}});
     }
   }catch(err){$('#scanRes').innerHTML=`<div class="box" style="margin-top:12px;color:var(--bad)">${esc(err.message)}</div>`}
+}
+
+/* ---------- escáner por lotes ---------- */
+let MODO_SCAN='uno',LOTE=[],LOTE_T=null,LOTE_VISTOS=new Set();
+$$('#scanModo button').forEach(b=>b.onclick=()=>{MODO_SCAN=b.dataset.m;$$('#scanModo button').forEach(x=>x.classList.toggle('on',x===b));
+  $('#scanLote').classList.toggle('hide',MODO_SCAN!=='lote');$('#scanUno').classList.toggle('hide',MODO_SCAN==='lote');cargarLote()});
+$('#lCam').onclick=()=>$('#lCamIn').click();$('#lGal').onclick=()=>$('#lGalIn').click();
+async function subirLote(files){
+  files=[...files];if(!files.length)return;
+  $('#lEstado').innerHTML=`<div class="box" style="margin-top:10px"><span class="est"><i class="mini"></i> Subiendo <b id="lSub">0</b> de ${files.length} fotos…</span></div>`;
+  let n=0;
+  try{for(let i=0;i<files.length;i+=4){  // de 4 en 4 para no hacer peticiones enormes
+      const fs=await leerVarias(files.slice(i,i+4),1024);
+      await api('/api/lote',{method:'POST',body:{fotos:fs.map(f=>({data:f.data}))}});
+      n+=fs.length;if($('#lSub'))$('#lSub').textContent=n}
+    toast(`${n} fotos en la cola`);
+  }catch(e){toast(e.message)}
+  $('#lEstado').innerHTML='';cargarLote();
+}
+$('#lCamIn').onchange=e=>{const f=e.target.files;subirLote(f).then(()=>e.target.value='')};
+$('#lGalIn').onchange=e=>{const f=e.target.files;subirLote(f).then(()=>e.target.value='')};
+function textoIdent(i){return [i.marca,i.anio,i.serie].filter(Boolean).join(' · ')+((i.etiquetas||[]).length?' · '+[].concat(i.etiquetas).join(', '):'')}
+async function cargarLote(){
+  clearTimeout(LOTE_T);
+  let r;try{r=await api('/api/lote')}catch(e){return}
+  LOTE=r.items;
+  const hechas=LOTE.filter(x=>x.estado==='hecho'),cola=LOTE.filter(x=>x.estado==='pendiente'||x.estado==='procesando'),errs=LOTE.filter(x=>x.estado==='error');
+  $('#nLote').textContent=LOTE.length?(cola.length?`${hechas.length}/${LOTE.length}`:hechas.length||''):'';
+  if(TAB!=='escanear'||MODO_SCAN!=='lote'){if(cola.length)LOTE_T=setTimeout(cargarLote,8000);return}
+  if(!$('#lSub'))$('#lEstado').innerHTML=LOTE.length?`<div class="box" style="margin-top:10px">
+      <div class="row" style="justify-content:space-between">
+        <span>${hechas.length} identificadas${cola.length?` · ${cola.length} en cola`:''}${errs.length?` · <span style="color:var(--bad)">${errs.length} con error</span>`:''}</span>
+        ${cola.length&&!r.pausa?'<span class="est"><i class="mini"></i> trabajando</span>':''}</div>
+      ${r.pausa?`<div style="color:var(--warn);font-size:12px;margin-top:6px">En pausa ${Math.ceil(r.pausa/60)} min: ${esc(r.aviso)}</div>`:''}
+      <div class="row" style="margin-top:10px">
+        ${hechas.length?`<button class="btn p" id="lTodas" style="flex:1">Añadir ${hechas.length===1?'la identificada':'las '+hechas.length} al garaje</button>`:''}
+        ${hechas.length||errs.length?'<button class="btn" id="lVaciar">Quitar terminadas</button>':''}
+      </div></div>`:'';
+  $('#lLista').innerHTML=LOTE.length?'<div class="box" style="padding:0;margin-top:10px">'+LOTE.map((x,k)=>{const i=x.ident||{},nuevo=x.estado==='hecho'&&!LOTE_VISTOS.has(x.id)&&LOTE_VISTOS.size;
+    const conf=Math.round((i.confianza||0)*100);
+    return `<div class="lit${nuevo?' nuevo':''}" data-l="${x.id}"><div class="th" data-ver="${x.id}" style="background-image:url('/fotos/${esc(x.foto)}')"></div>
+      <div class="t">${x.estado==='hecho'?`<b>${esc(i.nombre||'¿?')}</b><div class="muted">${esc(textoIdent(i))}</div>
+          <div class="muted" style="${conf<60?'color:var(--warn)':''}">${conf}% seguro${conf<60?' · revísalo':''}</div>`
+        :x.estado==='error'?`<b>No se pudo identificar</b><div class="muted" style="color:var(--bad);white-space:normal">${esc(x.error||'')}</div>`
+        :x.estado==='procesando'?'<b>Identificando…</b><span class="est"><i class="mini"></i> la IA está mirando la foto</span>'
+        :`<b>En cola</b><div class="muted">Foto ${k+1} de ${LOTE.length}</div>`}</div>
+      <div class="ac">${x.estado==='hecho'?`<button class="btn p" data-rev="${x.id}">Revisar</button><button class="btn" data-uno="${x.id}">+ Garaje</button>`
+        :x.estado==='error'?`<button class="btn" data-rei="${x.id}">Reintentar</button>`:''}
+        ${x.estado!=='procesando'?`<button class="btn" data-del="${x.id}" aria-label="Quitar">✕</button>`:''}</div></div>`}).join('')+'</div>'
+    :'<p class="muted" style="text-align:center;margin-top:24px">No hay nada en la cola. Haz fotos a varios coches seguidos y se irán identificando solas.</p>';
+  LOTE.filter(x=>x.estado==='hecho').forEach(x=>LOTE_VISTOS.add(x.id));
+  const L=$('#lLista');
+  L.querySelectorAll('[data-rev]').forEach(b=>b.onclick=()=>{const x=LOTE.find(y=>y.id==b.dataset.rev),i=x.ident||{};
+    abrirEditor(null,{nombre:i.nombre,marca:i.marca,anio:i.anio,serie:i.serie,color:i.color,formato:i.formato,etiquetas:i.etiquetas,
+      fotos:[{archivo:x.foto}],estado:'garaje',lote_id:x.id})});
+  L.querySelectorAll('[data-uno]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{const r=await api('/api/lote/anadir',{method:'POST',body:{ids:[+b.dataset.uno]}});toast(r.sumadas?'Ya la tenías: sumada ×1':'Añadida al garaje'+(r.tasando?' · tasando…':''))}catch(e){toast(e.message)}cargarLote()});
+  L.querySelectorAll('[data-rei]').forEach(b=>b.onclick=async()=>{await api('/api/lote/reintentar',{method:'POST',body:{ids:[+b.dataset.rei]}}).catch(e=>toast(e.message));cargarLote()});
+  L.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{await api('/api/lote',{method:'DELETE',body:{ids:[+b.dataset.del]}}).catch(e=>toast(e.message));cargarLote()});
+  L.querySelectorAll('[data-ver]').forEach(t=>t.onclick=()=>window.open(t.style.backgroundImage.slice(5,-2),'_blank'));
+  if($('#lTodas'))$('#lTodas').onclick=async()=>{if(!confirm(`¿Añadir ${hechas.length} piezas al garaje tal como las ha identificado la IA? Luego puedes editarlas.`))return;
+    try{const r=await api('/api/lote/anadir',{method:'POST',body:{}});toast(`${r.anadidas} añadidas${r.sumadas?` (${r.sumadas} sumadas a las que ya tenías)`:''}${r.tasando?' · tasando…':''}`)}catch(e){toast(e.message)}cargarLote()};
+  if($('#lVaciar'))$('#lVaciar').onclick=async()=>{if(!confirm('¿Quitar de la lista las identificadas y las de error? Las fotos de las que no hayas añadido se borran.'))return;
+    await api('/api/lote',{method:'DELETE',body:{terminados:true}}).catch(e=>toast(e.message));cargarLote()};
+  if(cola.length)LOTE_T=setTimeout(cargarLote,r.pausa?30000:3000);
 }
 
 /* ---------- estadísticas ---------- */

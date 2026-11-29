@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -163,6 +163,8 @@ CREATE INDEX IF NOT EXISTS ix_cd_fecha ON cartera_diaria(fecha);
 """
 
 MIGRACIONES = [
+    """CREATE TABLE IF NOT EXISTS lote (id INTEGER PRIMARY KEY, creado REAL, foto TEXT, estado TEXT DEFAULT 'pendiente',
+       ident TEXT, error TEXT, intentos INTEGER DEFAULT 0)""",
     "ALTER TABLE piezas ADD COLUMN tasar INTEGER DEFAULT 1",
     "ALTER TABLE piezas ADD COLUMN busqueda TEXT",
     "ALTER TABLE piezas ADD COLUMN valor_mercado REAL",
@@ -687,6 +689,167 @@ def borrar_foto(nombre):
 
 
 # ------------------------------------------------------------------ piezas
+def crear_pieza(d, previas=()):
+    """Da de alta una pieza (o suma cantidad si ya está en el garaje). previas: fotos ya guardadas que
+    se pueden reutilizar por nombre (las del lote)."""
+    if isinstance(d.get("fotos"), list):
+        foto, extras, _ = procesar_fotos(d["fotos"], list(previas))
+    else:  # compatibilidad: una sola foto
+        foto, extras = (guardar_foto(d["foto_data"]) if d.get("foto_data") else None), []
+    datos = limpiar_pieza(d)
+    datos["foto"] = foto
+    datos["fotos_extra"] = json.dumps(extras)
+    datos["creado"] = datos["actualizado"] = time.time()
+    with _db_lock, db() as con:
+        if not datos.get("catalogo_id"):
+            datos["catalogo_id"] = modelo_propio(con, datos, foto)
+        # si ya existe en garaje la misma pieza de catálogo, suma cantidad
+        if datos.get("catalogo_id") and datos["estado"] == "garaje" and d.get("sumar", True):
+            ya = con.execute("SELECT id FROM piezas WHERE catalogo_id=? AND estado='garaje'"
+                             " AND ifnull(formato,'')=ifnull(?, '')",
+                             (datos["catalogo_id"], datos.get("formato"))).fetchone()
+            if ya:
+                con.execute("UPDATE piezas SET cantidad=cantidad+?, actualizado=? WHERE id=?",
+                            (datos.get("cantidad") or 1, time.time(), ya["id"]))
+                for n in [foto] + extras:
+                    if n:
+                        borrar_foto(n)
+                return {"id": ya["id"], "sumado": True}
+        cols = ",".join(datos)
+        cur = con.execute(f"INSERT INTO piezas ({cols}) VALUES ({','.join('?' * len(datos))})",
+                          list(datos.values()))
+    return {"id": cur.lastrowid, "_tasable": datos["estado"] == "garaje" and datos.get("tasar", 1) != 0}
+
+
+# ------------------------------------------------------------------ escáner por lotes
+# Las fotos se guardan en una cola y un hilo las va identificando una a una, con pausa entre
+# medias para no gastar la cuota de golpe. Sobrevive a reinicios.
+LOTE = {"evento": threading.Event(), "pausa_hasta": 0, "aviso": "", "actual": None}
+
+
+def lote_listar():
+    with db() as con:
+        items = rows(con.execute("SELECT * FROM lote ORDER BY id"))
+    for it in items:
+        try:
+            it["ident"] = json.loads(it["ident"]) if it.get("ident") else None
+        except ValueError:
+            it["ident"] = None
+    pausa = max(0, int(LOTE["pausa_hasta"] - time.time()))
+    return {"items": items, "pausa": pausa, "aviso": LOTE["aviso"] if pausa else ""}
+
+
+def lote_anadir(fotos):
+    nuevos = []
+    try:
+        for f in (fotos or [])[:60]:
+            if isinstance(f, dict) and f.get("data"):
+                nuevos.append(guardar_foto(f["data"]))
+    except Exception:
+        for n in nuevos:
+            borrar_foto(n)
+        raise
+    with _db_lock, db() as con:
+        for n in nuevos:
+            con.execute("INSERT INTO lote (creado, foto, estado) VALUES (?,?, 'pendiente')", (time.time(), n))
+    LOTE["evento"].set()
+    return len(nuevos)
+
+
+def lote_borrar(ids=None, terminados=False):
+    """Quita elementos del lote y su foto (si ninguna pieza la usa ya)."""
+    with _db_lock, db() as con:
+        if terminados:
+            filas = rows(con.execute("SELECT id, foto FROM lote WHERE estado IN ('hecho','error')"))
+        else:
+            filas = rows(con.execute(f"SELECT id, foto FROM lote WHERE id IN ({','.join('?' * len(ids))})", ids))
+        for r in filas:
+            con.execute("DELETE FROM lote WHERE id=?", (r["id"],))
+            usada = con.execute("SELECT 1 FROM piezas WHERE foto=? OR fotos_extra LIKE ? LIMIT 1",
+                                (r["foto"], f'%"{r["foto"]}"%')).fetchone()
+            if not usada:
+                borrar_foto(r["foto"])
+    return len(filas)
+
+
+def lote_reintentar(ids):
+    with _db_lock, db() as con:
+        con.executemany("UPDATE lote SET estado='pendiente', error=NULL WHERE id=? AND estado='error'",
+                        [(i,) for i in ids])
+    LOTE["pausa_hasta"] = 0
+    LOTE["evento"].set()
+
+
+def lote_a_pieza(it, estado="garaje"):
+    i = it.get("ident") or {}
+    etq = i.get("etiquetas")
+    return {"nombre": i.get("nombre") or "Sin identificar", "marca": i.get("marca"), "anio": i.get("anio"),
+            "serie": i.get("serie"), "color": i.get("color"),
+            "formato": i.get("formato") if i.get("formato") in ("blister", "caja") else "blister",
+            "etiquetas": ", ".join(etq) if isinstance(etq, list) else etq, "estado": estado, "cantidad": 1,
+            "fotos": [{"archivo": it["foto"]}]}
+
+
+def lote_anadir_todos(ids=None, estado="garaje"):
+    """Da de alta de golpe las identificadas (todas o las indicadas) y las tasa en segundo plano."""
+    datos = lote_listar()["items"]
+    elegidos = [it for it in datos if it["estado"] == "hecho" and (not ids or it["id"] in ids)]
+    creadas, sumadas = [], 0
+    for it in elegidos:
+        r = crear_pieza(lote_a_pieza(it, estado), [it["foto"]])
+        with _db_lock, db() as con:
+            con.execute("DELETE FROM lote WHERE id=?", (it["id"],))
+        if r.get("sumado"):
+            sumadas += 1
+        elif r.get("_tasable"):
+            creadas.append(r["id"])
+    if creadas and not TASA["activo"]:
+        threading.Thread(target=tasar_todo, args=(creadas,), daemon=True).start()
+    return {"anadidas": len(elegidos), "sumadas": sumadas, "tasando": bool(creadas)}
+
+
+def lote_trabajador():
+    with _db_lock, db() as con:  # lo que se quedó a medias al reiniciar vuelve a la cola
+        con.execute("UPDATE lote SET estado='pendiente' WHERE estado='procesando'")
+    while True:
+        espera = LOTE["pausa_hasta"] - time.time()
+        if espera > 0:
+            LOTE["evento"].wait(min(espera, 60))
+            LOTE["evento"].clear()
+            continue
+        with db() as con:
+            it = con.execute("SELECT * FROM lote WHERE estado='pendiente' ORDER BY id LIMIT 1").fetchone()
+        if not it:
+            LOTE["evento"].wait(300)
+            LOTE["evento"].clear()
+            continue
+        it = dict(it)
+        LOTE["actual"] = it["id"]
+        with _db_lock, db() as con:
+            con.execute("UPDATE lote SET estado='procesando', intentos=intentos+1 WHERE id=?", (it["id"],))
+        estado, ident, error = "hecho", None, None
+        try:
+            ruta = os.path.join(PHOTOS, it["foto"])
+            ext = it["foto"].rsplit(".", 1)[-1].lower()
+            mime = {"png": "image/png", "webp": "image/webp"}.get(ext, "image/jpeg")
+            with open(ruta, "rb") as fh:
+                ident = gemini_identificar(base64.b64encode(fh.read()).decode(), mime)
+        except Exception as e:
+            msg = str(e) or repr(e)
+            if "límite" in msg or "cuota" in msg.lower():
+                # sin cuota en ningún modelo: se deja en la cola y se reintenta más tarde
+                estado = "pendiente"
+                LOTE["pausa_hasta"] = time.time() + 30 * 60
+                LOTE["aviso"] = msg
+            else:
+                estado, error = "error", msg[:300]
+        with _db_lock, db() as con:
+            con.execute("UPDATE lote SET estado=?, ident=?, error=? WHERE id=?",
+                        (estado, json.dumps(ident, ensure_ascii=False) if ident else None, error, it["id"]))
+        LOTE["actual"] = None
+        if estado == "hecho":
+            LOTE["aviso"] = ""
+            time.sleep(float(load_config().get("pausa_lote", 4)))
 CAMPOS_PIEZA = ["tasar", "busqueda", "catalogo_id", "estado", "marca", "nombre", "serie", "anio", "color", "formato",
                 "cantidad", "precio_pagado", "valor_estimado", "precio_venta", "en_venta",
                 "etiquetas", "notas"]
@@ -1373,7 +1536,10 @@ def tasar_todo(solo_id=None):
     try:
         q = "SELECT * FROM piezas WHERE estado='garaje' AND ifnull(tasar,1)=1"
         with db() as con:
-            ps = rows(con.execute(q + " AND id=?", (solo_id,)) if solo_id else con.execute(q))
+            if isinstance(solo_id, (list, tuple)):  # varias concretas (p. ej. las añadidas desde un lote)
+                ps = rows(con.execute(q + f" AND id IN ({','.join('?' * len(solo_id))})", list(solo_id)))
+            else:
+                ps = rows(con.execute(q + " AND id=?", (solo_id,)) if solo_id else con.execute(q))
         TASA["total"] = len(ps)
         if not cfg.get("fuentes_precio"):
             log_tasa("No hay fuentes de precio activadas (Ajustes)")
@@ -1895,7 +2061,7 @@ class H(BaseHTTPRequestHandler):
         p = u.path.rstrip("/") or "/"
         try:
             r = self._dispatch(metodo, p, qs)
-            if metodo != "GET" and p.startswith("/api/piezas"):
+            if metodo != "GET" and (p.startswith("/api/piezas") or p == "/api/lote/anadir"):
                 foto_diaria()  # el gráfico de hoy refleja altas, bajas y cambios
             return r
         except ValueError as e:
@@ -1941,39 +2107,20 @@ class H(BaseHTTPRequestHandler):
                 return self._json(listar_piezas(qs))
             if m == "POST":
                 d = self._body()
-                if isinstance(d.get("fotos"), list):
-                    foto, extras, _ = procesar_fotos(d["fotos"], [])
-                else:  # compatibilidad: una sola foto
-                    foto, extras = (guardar_foto(d["foto_data"]) if d.get("foto_data") else None), []
-                datos = limpiar_pieza(d)
-                datos["foto"] = foto
-                datos["fotos_extra"] = json.dumps(extras)
-                datos["creado"] = datos["actualizado"] = time.time()
-                with _db_lock, db() as con:
-                    if not datos.get("catalogo_id"):
-                        datos["catalogo_id"] = modelo_propio(con, datos, foto)
-                    # si ya existe en garaje la misma pieza de catálogo, suma cantidad
-                    if datos.get("catalogo_id") and datos["estado"] == "garaje" and d.get("sumar", True):
-                        ya = con.execute("SELECT id FROM piezas WHERE catalogo_id=? AND estado='garaje'"
-                                         " AND ifnull(formato,'')=ifnull(?, '')",
-                                         (datos["catalogo_id"], datos.get("formato"))).fetchone()
-                        if ya:
-                            con.execute("UPDATE piezas SET cantidad=cantidad+?, actualizado=? WHERE id=?",
-                                        (datos.get("cantidad") or 1, time.time(), ya["id"]))
-                            for n in [foto] + extras:
-                                if n:
-                                    borrar_foto(n)
-                            return self._json({"id": ya["id"], "sumado": True})
-                    cols = ",".join(datos)
-                    cur = con.execute(f"INSERT INTO piezas ({cols}) VALUES ({','.join('?' * len(datos))})",
-                                      list(datos.values()))
-                nuevo_id = cur.lastrowid
-                # pieza nueva en el garaje: se tasa ya, en segundo plano, sin esperar a la noche
-                tasando = False
-                if datos["estado"] == "garaje" and datos.get("tasar", 1) != 0 and not TASA["activo"]:
-                    threading.Thread(target=tasar_todo, args=(nuevo_id,), daemon=True).start()
-                    tasando = True
-                return self._json({"id": nuevo_id, "tasando": tasando})
+                previas = []
+                if d.get("lote_id"):  # viene del escáner por lotes: su foto ya está guardada
+                    with db() as con:
+                        lr = con.execute("SELECT foto FROM lote WHERE id=?", (int(d["lote_id"]),)).fetchone()
+                    previas = [lr["foto"]] if lr and lr["foto"] else []
+                r = crear_pieza(d, previas)
+                if d.get("lote_id"):
+                    with _db_lock, db() as con:
+                        con.execute("DELETE FROM lote WHERE id=?", (int(d["lote_id"]),))
+                if r.get("id") and not r.get("sumado") and r.get("_tasable") and not TASA["activo"]:
+                    threading.Thread(target=tasar_todo, args=(r["id"],), daemon=True).start()
+                    r["tasando"] = True
+                r.pop("_tasable", None)
+                return self._json(r)
 
         mt = re.fullmatch(r"/api/piezas/(\d+)", p)
         if mt:
@@ -2080,6 +2227,23 @@ class H(BaseHTTPRequestHandler):
                 vistos = {c["id"] for c in cands}
                 cands += [c for c in candidatos_catalogo(alt, ident.get("marca"), None, 3) if c["id"] not in vistos]
             return self._json({"identificado": ident, "candidatos": cands[:10]})
+
+        if p == "/api/lote":
+            if m == "GET":
+                return self._json(lote_listar())
+            if m == "POST":
+                return self._json({"anadidas": lote_anadir(self._body().get("fotos"))})
+            if m == "DELETE":
+                d = self._body()
+                return self._json({"borradas": lote_borrar([int(i) for i in d.get("ids") or []],
+                                                            terminados=bool(d.get("terminados")))})
+        if p == "/api/lote/reintentar" and m == "POST":
+            lote_reintentar([int(i) for i in self._body().get("ids") or []])
+            return self._json({"ok": True})
+        if p == "/api/lote/anadir" and m == "POST":
+            d = self._body()
+            return self._json(lote_anadir_todos([int(i) for i in d.get("ids") or []] or None,
+                                                "wishlist" if d.get("estado") == "wishlist" else "garaje"))
 
         if p == "/api/cartera" and m == "GET":
             return self._json(cartera(qs))
@@ -2205,6 +2369,7 @@ def main():
     puerto = int(os.environ.get("GARAJE64_PUERTO") or cfg.get("puerto", 8796))
     threading.Thread(target=planificador, daemon=True).start()
     threading.Thread(target=latidos, daemon=True).start()
+    threading.Thread(target=lote_trabajador, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", puerto), H)
     print(f"Garaje64 v{VERSION} escuchando en http://0.0.0.0:{puerto}", flush=True)
     try:
