@@ -7,6 +7,7 @@ Arranque:  python3 garaje64.py           (puerto en config.json, por defecto 879
 import base64
 import http.cookiejar
 import difflib
+import ast
 import json
 import math
 import statistics
@@ -21,7 +22,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.8"
+VERSION = "0.4.9"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -494,9 +495,49 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _
             raise ValueError(f"No se pudo conectar con Gemini desde la Pi: {getattr(e, 'reason', e)}")
         raise ValueError(f"Gemini no ha respondido en {espera} s ({modelo}). Prueba otra vez; si se repite, "
                          "cambia el modelo en Ajustes o revisa la conexión de la Pi.")
-    texto = js["candidates"][0]["content"]["parts"][0]["text"]
-    texto = re.sub(r"^```(json)?|```$", "", texto.strip()).strip()
-    return json.loads(texto)
+    try:
+        partes = js["candidates"][0]["content"]["parts"]
+        texto = "".join(pt.get("text", "") for pt in partes if not pt.get("thought"))
+    except (KeyError, IndexError, TypeError):
+        texto = ""
+    datos = leer_json_ia(texto)
+    if datos is not None:
+        return datos
+    print(f"[gemini] respuesta no válida de {modelo}: {texto[:500]!r}", flush=True)
+    if _intento < 9:  # JSON mal formado (pasa a veces con los modelos ligeros): se repite una vez
+        return gemini_identificar(img_b64, mime, **sigue, _intento=9)
+    raise ValueError(f"La IA ({modelo}) ha devuelto una respuesta que no se entiende. Vuelve a probar; "
+                     "si se repite, haz la foto con el nombre del blíster más visible.")
+
+
+def leer_json_ia(texto):
+    """Lee el JSON de la IA aunque venga con fallos típicos: ```json, texto alrededor, comas de sobra..."""
+    t = re.sub(r"^```(?:json)?|```$", "", (texto or "").strip()).strip()
+    i, j = t.find("{"), t.rfind("}")
+    if i < 0:
+        return None
+    t = t[i:j + 1] if j > i else t[i:]
+    intentos = [t]
+    t2 = t.replace("\u201c", '"').replace("\u201d", '"')
+    t2 = re.sub(r",\s*([}\]])", r"\1", t2)               # coma antes de cerrar
+    t2 = re.sub(r"//[^\n\"]*$", "", t2, flags=re.M)        # comentarios
+    intentos.append(t2)
+    if t2.count("{") > t2.count("}"):                     # respuesta cortada
+        cerrado = re.sub(r",\s*$", "", t2.rstrip()) + "]" * max(0, t2.count("[") - t2.count("]")) \
+            + "}" * (t2.count("{") - t2.count("}"))
+        intentos.append(cerrado)
+    for c in intentos:
+        try:
+            d = json.loads(c)
+            if isinstance(d, dict):
+                return d
+        except ValueError:
+            pass
+    try:  # comillas simples, True/None al estilo Python
+        d = ast.literal_eval(t2)
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
 
 
 def mensaje_cuota(cuerpo, modelo):
