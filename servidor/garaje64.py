@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -36,7 +36,7 @@ DEFAULT_CONFIG = {
     "puerto": 8796,
     "gemini_api_key": "",
     "gemini_modelo": "gemini-3.8-flash",
-    "gemini_respaldo": "",          # modelo alternativo si el principal está saturado (503)
+    "gemini_respaldo": "gemini-flash-lite-latest",  # alias estable de Google; se usa si el principal está saturado
     "gemini_razonamiento": "low",   # que piense poco: para leer un blister basta y responde antes
     "gemini_timeout": 120,
     "moneda": "€",
