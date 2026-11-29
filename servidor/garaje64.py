@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1077,13 +1077,26 @@ def precios_ebay_imagen(q, cfg, p=None):
         return []
     params = {"limit": "50",
               "filter": "buyingOptions:{FIXED_PRICE},priceCurrency:EUR,deliveryCountry:ES"}
-    req = urllib.request.Request(
-        "https://api.ebay.com/buy/browse/v1/item_summary/search_by_image?" + urllib.parse.urlencode(params),
-        data=json.dumps({"image": base64.b64encode(img).decode()}).encode(), method="POST",
-        headers={"Authorization": "Bearer " + ebay_token(cfg), "X-EBAY-C-MARKETPLACE-ID": "EBAY_ES",
-                 "Content-Type": "application/json", "Accept-Language": "es-ES", "User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=40) as r:
-        js = json.loads(r.read().decode())
+    datos = json.dumps({"image": base64.b64encode(img).decode()}).encode()
+    js, ultimo = None, None
+    # la búsqueda por imagen no está en todos los mercados: si eBay España responde 409,
+    # se prueba en otros mercados del euro (el filtro de vendedor UE se mantiene)
+    for mercado in cfg.get("ebay_mercados_imagen") or ["EBAY_ES", "EBAY_DE", "EBAY_FR", "EBAY_IT"]:
+        req = urllib.request.Request(
+            "https://api.ebay.com/buy/browse/v1/item_summary/search_by_image?" + urllib.parse.urlencode(params),
+            data=datos, method="POST",
+            headers={"Authorization": "Bearer " + ebay_token(cfg), "X-EBAY-C-MARKETPLACE-ID": mercado,
+                     "Content-Type": "application/json", "Accept-Language": "es-ES", "User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=40) as r:
+                js = json.loads(r.read().decode())
+            break
+        except urllib.error.HTTPError as e:
+            ultimo = e
+            if e.code != 409:
+                raise
+    if js is None:
+        raise ultimo
     out = []
     for it in js.get("itemSummaries") or []:
         pr = it.get("price") or {}
@@ -1173,7 +1186,15 @@ def tasar_pieza(p, cfg):
         try:
             lst = fn(q, cfg, p) if f == "ebay_imagen" else fn(q, cfg)
         except Exception as e:
-            errores.append(f"{f}: {e}")
+            detalle = ""
+            if isinstance(e, urllib.error.HTTPError):
+                try:  # el mensaje de la web explica el motivo mejor que el código
+                    cuerpo = e.read().decode(errors="replace")
+                    m = re.search(r'"(?:message|longMessage|error_description)"\s*:\s*"([^"]{1,200})', cuerpo)
+                    detalle = " (" + (m.group(1) if m else cuerpo[:150].strip()) + ")"
+                except Exception:
+                    pass
+            errores.append(f"{f}: {e}{detalle}")
             lst = []
         # a los de imagen se les exige menos título (la foto ya filtra), pero algo sí: devuelve coches parecidos
         lst = relevantes(lst, q, p.get("marca") or "", 0.4 if f == "ebay_imagen" else 0.6,
