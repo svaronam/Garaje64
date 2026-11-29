@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.9"
+VERSION = "0.5.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -1417,6 +1417,34 @@ def tasar_todo(solo_id=None):
             traceback.print_exc()
 
 
+def tasar_una(pid):
+    """Tasa una pieza al momento (botón de la tarjeta o de la ficha) y devuelve la pieza actualizada."""
+    if TASA["activo"]:
+        raise ValueError("Hay una tasación general en marcha; espera a que termine")
+    with db() as con:
+        p = con.execute("SELECT * FROM piezas WHERE id=?", (pid,)).fetchone()
+    if not p:
+        raise ValueError("No existe esa pieza")
+    p = dict(p)
+    if p.get("tasar") == 0:
+        raise ValueError("Esta pieza tiene «Tasar a diario: No (mi valor)». Cámbialo en Editar para tasarla.")
+    cfg = load_config()
+    if not cfg.get("fuentes_precio"):
+        raise ValueError("No hay fuentes de precio activadas (Ajustes)")
+    antes = p.get("valor_mercado")
+    r = tasar_pieza(p, cfg)
+    nuevo = guardar_cotizacion(p, r, cfg)
+    log_tasa(f"{p['nombre']}: " + (f"{nuevo:.2f}" if nuevo is not None else f"sin anuncios suficientes ({r['consulta']})"))
+    try:
+        foto_diaria()
+    except Exception:
+        traceback.print_exc()
+    with db() as con:
+        pieza = rows(con.execute(SQL_PIEZA + " WHERE p.id=?", (pid,)))[0]
+    return {"pieza": pieza, "antes": antes, "valor": nuevo, "consulta": r["consulta"],
+            "resumen": r["resumen"], "por_fuente": r["por_fuente"], "errores": r["errores"]}
+
+
 # ---------------------------------------------------------- Pi Monitor
 def _pihub(ruta, datos):
     cfg = load_config()
@@ -2069,6 +2097,10 @@ class H(BaseHTTPRequestHandler):
                 threading.Thread(target=tasar_todo, args=(solo,), daemon=True).start()
                 return self._json({"ok": True})
             return self._json(TASA)
+
+        mt = re.fullmatch(r"/api/piezas/(\d+)/tasar", p)
+        if mt and m == "POST":
+            return self._json(tasar_una(int(mt.group(1))))
 
         if p == "/api/tasar/probar" and m == "POST":
             d = self._body()
