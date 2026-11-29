@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -422,13 +422,17 @@ SATURADO = (500, 502, 503, 504)
 PAUSAS_SATURADO = (3, 6, 12)  # segundos entre reintentos si Gemini está saturado
 
 
-def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _modelo=None, _intento=0):
+MODELOS_LIGEROS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview")  # cuota gratuita propia de cada uno
+
+
+def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _modelo=None, _intento=0,
+                       _probados=()):
     cfg = load_config()
     key = cfg.get("gemini_api_key", "").strip()
     if not key:
         raise ValueError("Falta la API key de Gemini (pestaña Ajustes)")
     modelo = _modelo or cfg.get("gemini_modelo") or DEFAULT_CONFIG["gemini_modelo"]
-    sigue = dict(_reintento=_reintento, _con_razonamiento=_con_razonamiento, _modelo=_modelo)
+    sigue = dict(_reintento=_reintento, _con_razonamiento=_con_razonamiento, _modelo=_modelo, _probados=_probados)
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{modelo}:generateContent")
     body = {
@@ -466,7 +470,7 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _
                 print(f"[gemini] {modelo} saturado ({e.code}); reintento en {PAUSAS_SATURADO[_intento]} s", flush=True)
                 time.sleep(PAUSAS_SATURADO[_intento])
                 return gemini_identificar(img_b64, mime, **sigue, _intento=_intento + 1)
-            respaldo = (cfg.get("gemini_respaldo") or "").strip()
+            respaldo = (cfg.get("gemini_respaldo") or "").strip() or DEFAULT_CONFIG["gemini_respaldo"]
             if respaldo and respaldo != modelo:  # sigue saturado: probar el modelo de respaldo
                 print(f"[gemini] {modelo} sigue saturado; pruebo {respaldo}", flush=True)
                 return gemini_identificar(img_b64, mime, **{**sigue, "_modelo": respaldo}, _intento=1)
@@ -475,10 +479,14 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _
                              " o pon un modelo de respaldo en Ajustes."))
         if e.code == 429:
             # cuota agotada en este modelo: cada modelo tiene la suya, así que se prueba el de respaldo
-            respaldo = (cfg.get("gemini_respaldo") or "").strip()
-            if respaldo and respaldo != modelo and not _modelo:
-                print(f"[gemini] cuota de {modelo} agotada; pruebo {respaldo}", flush=True)
-                return gemini_identificar(img_b64, mime, **{**sigue, "_modelo": respaldo}, _intento=_intento)
+            # (si el campo de respaldo está vacío se usan igualmente los modelos ligeros)
+            probados = set(_probados) | {modelo}
+            candidatos = [(cfg.get("gemini_respaldo") or "").strip(), *MODELOS_LIGEROS]
+            siguiente = next((c for c in candidatos if c and c not in probados), None)
+            if siguiente:
+                print(f"[gemini] cuota de {modelo} agotada; pruebo {siguiente}", flush=True)
+                return gemini_identificar(img_b64, mime, **{**sigue, "_modelo": siguiente,
+                                                            "_probados": tuple(probados)}, _intento=_intento)
             raise ValueError(mensaje_cuota(cuerpo, modelo))
         raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
     except (TimeoutError, OSError) as e:
