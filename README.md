@@ -21,6 +21,7 @@ Gestor de colección de coches diecast a escala 1:64 (Hot Wheels, Matchbox, Mini
 - **Wishlist**: lo que te falta, con botón «¡Lo tengo!» para pasarlo al garaje. Se comparte como imagen o texto (WhatsApp, etc.).
 - **Catálogo propio**: solo los modelos que subes tú. Cada coche que añades al garaje o a la wishlist (a mano o con el escáner) entra en tu catálogo con su foto, y también puedes crear modelos con «+ Modelo nuevo». Cada modelo indica si ya lo tienes (y cuántos) o si está en tu wishlist. La importación desde las wikis de Hot Wheels y Matchbox está desactivada (`catalogo_wikis` en `config.json`).
 - **Escáner**: foto → Gemini identifica el coche (de cualquier marca) → te propone coincidencias de tu catálogo para añadirlo con un toque, o lo añades tal cual y queda guardado.
+- **Varias fotos por pieza** (hasta 12: frontal, trasera, base…), desde el escáner o la ficha. La ★ es la principal: portada de la pieza y de tu catálogo, la que usa la búsqueda por imagen de eBay y **la única que se envía a Gemini** (cada imagen extra gastaría más tokens). Tocando otra miniatura cambias la principal y puedes volver a identificar con ella.
 - **Exportar…** (Cartera o Ajustes), con tres opciones:
   - **CSV** de una tabla (stock, wishlist, histórico o tasaciones), listo para Excel en español (`;`, coma decimal, fechas dd/mm/aaaa, UTF-8 con BOM) y para Google Sheets o scripts.
   - **Copia de seguridad** en JSON.

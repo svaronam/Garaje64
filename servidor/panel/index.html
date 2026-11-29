@@ -68,6 +68,12 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
 .sheet{background:var(--panel);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
 .sheet h3{margin:0 0 8px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fstrip{display:flex;gap:8px;overflow-x:auto;padding:8px 6px 4px;margin:0 -6px;scrollbar-width:none}
+.fth{position:relative;flex:none;width:62px;height:62px;border-radius:10px;background:#0d0f12 center/cover no-repeat;border:2px solid var(--line);cursor:pointer}
+.fth.on{border-color:var(--acc)}
+.fth .st{position:absolute;left:4px;top:1px;font-size:13px;color:var(--acc);text-shadow:0 0 3px #000}
+.fth .x{position:absolute;right:-7px;top:-7px;width:22px;height:22px;border-radius:50%;background:#000d;color:#fff;border:1px solid var(--line);font-size:11px;line-height:1;padding:0;cursor:pointer}
+.fadd{flex:none;width:62px;height:62px;border-radius:10px;border:2px dashed var(--line);background:none;color:var(--dim);font-size:26px;cursor:pointer}
 .photo{width:100%;aspect-ratio:4/3;border-radius:12px;background:#0d0f12 center/contain no-repeat;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--dim);cursor:pointer}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#000d;color:#fff;padding:10px 16px;border-radius:10px;z-index:40;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
 .toast.on{opacity:1}
@@ -167,6 +173,10 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <p class="muted">Haz una foto de frente al blister o a la caja, con el nombre del modelo bien visible. La IA lo identifica y lo busca en tu catálogo.</p>
     <div class="photo" id="scanFoto">Pulsa para hacer la foto</div>
     <input type="file" accept="image/*" capture="environment" id="scanInput" class="hide">
+    <input type="file" accept="image/*" multiple id="scanMas" class="hide">
+    <div class="fstrip hide" id="scanStrip"></div>
+    <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más fotos con «+» (trasera, base…). Solo la ★ se envía a la IA; tócala en otra para cambiarla.</p>
+    <div id="scanReid"></div>
     <div id="scanRes"></div>
   </section>
 
@@ -270,6 +280,8 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
   <h3 id="eTitulo">Pieza</h3>
   <div class="photo" id="eFoto">Añadir foto</div>
   <input type="file" accept="image/*" capture="environment" id="eInput" class="hide">
+  <input type="file" accept="image/*" multiple id="eMas" class="hide">
+  <div class="fstrip" id="eStrip"></div>
   <div class="seg" id="eEstado" style="margin-top:10px">
     <button data-e="garaje">En el garaje</button><button data-e="wishlist">Wishlist</button>
   </div>
@@ -361,7 +373,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-let TAB='garaje', VISTA=localGet('vista')||'grid', TAG='', MONEDA='€', EDIT=null, EDIT_FOTO=undefined, catOff=0;
+let TAB='garaje', VISTA=localGet('vista')||'grid', TAG='', MONEDA='€', EDIT=null, EDIT_FOTOS=[], EDIT_FALLBACK='', catOff=0;
 function localGet(k){try{return localStorage.getItem('g64_'+k)}catch(e){return null}}
 function localSet(k,v){try{localStorage.setItem('g64_'+k,v)}catch(e){}}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -448,7 +460,7 @@ async function cargarPiezas(){
 
 /* ---------- editor ---------- */
 function abrirEditor(p,pre={}){
-  EDIT=p||null; EDIT_FOTO=undefined;
+  EDIT=p||null;
   const d=p||{estado:TAB==='wishlist'?'wishlist':'garaje',cantidad:1,formato:'blister',...pre};
   $('#eTitulo').textContent=p?'Editar pieza':'Nueva pieza';
   $('#eNombre').value=d.nombre||'';$('#eMarca').value=d.marca||'';$('#eAnio').value=d.anio||'';
@@ -457,8 +469,11 @@ function abrirEditor(p,pre={}){
   $('#ePagado').value=d.precio_pagado??'';$('#eValor').value=d.valor_estimado??'';
   $('#eVenta').value=d.en_venta?'1':'0';$('#eTasar').value=(d.tasar===0||d.tasar==='0')?'0':'1';$('#eBusq').value=d.busqueda||'';$('#eProbarRes').innerHTML='';$('#eMercado').textContent=d.valor_mercado!=null?`Mercado: ${money(d.valor_mercado)}`:'';$('#ePVenta').value=d.precio_venta??'';$('#eNotas').value=d.notas||'';
   setEstado(d.estado);
-  const im=d.foto_data||imgDe(d); $('#eFoto').style.backgroundImage=im?`url('${im}')`:'';$('#eFoto').textContent=im?'':'Añadir foto';
-  if(d.foto_data)EDIT_FOTO=d.foto_data;
+  if(p){let ex=[];try{ex=JSON.parse(p.fotos_extra||'[]')}catch(e){}
+    EDIT_FOTOS=[p.foto,...ex].filter(Boolean).map(n=>({archivo:n,src:'/fotos/'+n}))}
+  else EDIT_FOTOS=(d.fotos||(d.foto_data?[{data:d.foto_data}]:[])).map(f=>({data:f.data,src:f.src||f.data}));
+  EDIT_FALLBACK=EDIT_FOTOS.length?'':(p?(p.cat_imagen||''):imgDe(d));
+  pintarEditFotos();
   $('#eBorrar').classList.toggle('hide',!p);
   $('#eVentaTools').classList.toggle('hide',!p||d.estado!=='garaje');
   $('#mEdit').dataset.cat=d.catalogo_id||'';$('#mEdit').dataset.nuevoCat='';
@@ -466,8 +481,23 @@ function abrirEditor(p,pre={}){
 }
 function setEstado(e){$$('#eEstado button').forEach(b=>b.classList.toggle('on',b.dataset.e===e));$('#mEdit').dataset.estado=e;$('#eVentaRow').classList.toggle('hide',e!=='garaje')}
 $$('#eEstado button').forEach(b=>b.onclick=()=>setEstado(b.dataset.e));
+/* tira de fotos (escáner y ficha): la primera es la principal ★ */
+function tiraFotos(cont,fotos,cb){
+  cont.innerHTML=fotos.map((f,i)=>`<div class="fth ${i?'':'on'}" data-i="${i}" style="background-image:url('${esc(f.src)}')" title="${i?'Tocar para hacerla principal':'Foto principal'}">${i?'':'<span class="st">★</span>'}<button class="x" data-x="${i}" aria-label="Quitar foto">✕</button></div>`).join('')
+    +(fotos.length<12?'<button class="fadd" aria-label="Añadir fotos">+</button>':'');
+  cont.querySelectorAll('.fth').forEach(el=>el.onclick=e=>{if(e.target.dataset.x!=null)return;const i=+el.dataset.i;if(i){const[f]=fotos.splice(i,1);fotos.unshift(f);cb.cambio()}});
+  cont.querySelectorAll('[data-x]').forEach(b=>b.onclick=e=>{e.stopPropagation();fotos.splice(+b.dataset.x,1);cb.cambio()});
+  const add=cont.querySelector('.fadd');if(add)add.onclick=cb.anadir;
+}
+async function leerVarias(files,max){const out=[];for(const f of files){const d=await leerFoto(f,max);out.push({data:d,src:d})}return out}
+function pintarEditFotos(){
+  const im=EDIT_FOTOS[0]?EDIT_FOTOS[0].src:EDIT_FALLBACK;
+  $('#eFoto').style.backgroundImage=im?`url('${im}')`:'';$('#eFoto').textContent=im?'':'Añadir foto';
+  tiraFotos($('#eStrip'),EDIT_FOTOS,{cambio:pintarEditFotos,anadir:()=>$('#eMas').click()});
+}
 $('#eFoto').onclick=()=>$('#eInput').click();
-$('#eInput').onchange=async e=>{const f=e.target.files[0];if(!f)return;EDIT_FOTO=await leerFoto(f);$('#eFoto').style.backgroundImage=`url('${EDIT_FOTO}')`;$('#eFoto').textContent='';e.target.value=''};
+$('#eInput').onchange=async e=>{const n=await leerVarias([...e.target.files],1280);e.target.value='';EDIT_FOTOS.push(...n);pintarEditFotos()};
+$('#eMas').onchange=async e=>{const n=await leerVarias([...e.target.files].slice(0,12-EDIT_FOTOS.length),1280);e.target.value='';EDIT_FOTOS.push(...n);pintarEditFotos()};
 $('#eCerrar').onclick=()=>$('#mEdit').classList.remove('on');
 $('#bNueva').onclick=()=>abrirEditor(null);
 $('#eGuardar').onclick=async()=>{
@@ -476,11 +506,12 @@ $('#eGuardar').onclick=async()=>{
     valor_estimado:$('#eValor').value,tasar:$('#eTasar').value,busqueda:$('#eBusq').value,en_venta:$('#eVenta').value,precio_venta:$('#ePVenta').value,notas:$('#eNotas').value,estado:$('#mEdit').dataset.estado};
   if(!b.nombre.trim())return toast('Pon al menos el nombre');
   try{
-    if(EDIT){if(EDIT_FOTO!==undefined)b.foto_data=EDIT_FOTO;await api('/api/piezas/'+EDIT.id,{method:'PUT',body:b})}
+    b.fotos=EDIT_FOTOS.map(f=>f.archivo?{archivo:f.archivo}:{data:f.data});
+    if(EDIT){await api('/api/piezas/'+EDIT.id,{method:'PUT',body:b})}
     else{
       if($('#mEdit').dataset.nuevoCat==='1'){if(!b.marca.trim())return toast('Para el catálogo hace falta la marca');
         const c=await api('/api/catalogo',{method:'POST',body:{marca:b.marca,nombre:b.nombre,anio:b.anio,serie:b.serie,color:b.color}});if(c.id)$('#mEdit').dataset.cat=c.id}
-      if($('#mEdit').dataset.cat)b.catalogo_id=$('#mEdit').dataset.cat;if(EDIT_FOTO)b.foto_data=EDIT_FOTO;const r=await api('/api/piezas',{method:'POST',body:b});if(r.sumado)toast('Ya lo tenías: sumado ×1');else if(r.tasando)setTimeout(()=>toast('Tasando la pieza nueva…'),900)}
+      if($('#mEdit').dataset.cat)b.catalogo_id=$('#mEdit').dataset.cat;const r=await api('/api/piezas',{method:'POST',body:b});if(r.sumado)toast('Ya lo tenías: sumado ×1');else if(r.tasando)setTimeout(()=>toast('Tasando la pieza nueva…'),900)}
     $('#mEdit').classList.remove('on');toast('Guardado');
     if(['garaje','wishlist','venta'].includes(TAB)){cargarFacetas();cargarPiezas()} else if(TAB==='catalogo')cargarCatalogo(true); else if(TAB==='cartera'){cargarCartera();cargarStats()}
   }catch(e){toast(e.message)}
@@ -530,16 +561,33 @@ let SCAN_CANDS=[]; const buscaCat=id=>CAT.concat(SCAN_CANDS).find(c=>c.id==id);
 const desdeCat=c=>({catalogo_id:c.id,nombre:c.nombre,marca:c.marca,anio:c.anio,serie:c.serie,color:c.color});
 
 /* ---------- escáner ---------- */
-$('#scanFoto').onclick=()=>$('#scanInput').click();
+let SCAN_FOTOS=[], SCAN_HECHA=null;
+const fotosScan=()=>SCAN_FOTOS.map(f=>({data:f.data,src:f.src}));
+function pintarScan(){
+  const p=SCAN_FOTOS[0];
+  $('#scanFoto').style.backgroundImage=p?`url('${p.src}')`:'';$('#scanFoto').textContent=p?'':'Pulsa para hacer la foto';
+  $('#scanStrip').classList.toggle('hide',!SCAN_FOTOS.length);$('#scanAyuda').classList.toggle('hide',!SCAN_FOTOS.length);
+  tiraFotos($('#scanStrip'),SCAN_FOTOS,{cambio:pintarScan,anadir:()=>$('#scanMas').click()});
+  $('#scanReid').innerHTML=p&&SCAN_HECHA&&p.src!==SCAN_HECHA?'<button class="btn p" style="width:100%;margin-top:8px" id="bReid">Identificar con la foto ★</button>':'';
+  if($('#bReid'))$('#bReid').onclick=identificar;
+}
+$('#scanFoto').onclick=()=>$('#scanInput').click();  // foto nueva = escaneo nuevo
 $('#scanInput').onchange=async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f)return;
-  const data=await leerFoto(f,1024);
-  $('#scanFoto').style.backgroundImage=`url('${data}')`;$('#scanFoto').textContent='';
+  SCAN_FOTOS=await leerVarias([f],1024); identificar();
+};
+$('#scanMas').onchange=async e=>{  // fotos extra: no se mandan a la IA
+  const n=await leerVarias([...e.target.files].slice(0,12-SCAN_FOTOS.length),1280); e.target.value='';
+  SCAN_FOTOS.push(...n); pintarScan();
+};
+async function identificar(){
+  const p=SCAN_FOTOS[0]; if(!p)return;
+  SCAN_HECHA=p.src; pintarScan();
   $('#scanRes').innerHTML='<div class="spin"></div><p class="muted" style="text-align:center">Identificando…</p>';
   try{
-    const r=await api('/api/escanear',{method:'POST',body:{foto_data:data}});
+    const r=await api('/api/escanear',{method:'POST',body:{foto_data:p.data}});  // solo la principal
     const i=r.identificado||{}; SCAN_CANDS=r.candidatos||[];
-    const pre={nombre:i.nombre,marca:i.marca,anio:i.anio,serie:i.serie,color:i.color,formato:i.formato,etiquetas:i.etiquetas,foto_data:data};
+    const pre={nombre:i.nombre,marca:i.marca,anio:i.anio,serie:i.serie,color:i.color,formato:i.formato,etiquetas:i.etiquetas};
     $('#scanRes').innerHTML=`<div class="box" style="margin-top:12px">
       <div class="muted">La IA cree que es (${Math.round((i.confianza||0)*100)}% seguro):</div>
       <div style="font-size:18px;font-weight:800;margin:4px 0">${esc(i.nombre||'¿?')}</div>
@@ -548,14 +596,15 @@ $('#scanInput').onchange=async e=>{
       <div class="row" style="margin-top:10px"><button class="btn p" id="sAdd">Añadir tal cual</button><button class="btn" id="sWish">A la wishlist</button></div></div>
       <h2>Coincidencias en tu catálogo</h2>
       ${SCAN_CANDS.length?'<div class="grid" id="scanCands">'+SCAN_CANDS.map(c=>tarjetaCat(c)).join('')+'</div>':'<p class="muted">No está en tu catálogo todavía. Añádelo tal cual y quedará guardado para la próxima vez.</p>'}`;
-    $('#sAdd').onclick=()=>abrirEditor(null,{...pre,estado:'garaje'});
-    $('#sWish').onclick=()=>abrirEditor(null,{...pre,estado:'wishlist'});
+    // las fotos se toman al pulsar, así entran también las que añadas después de identificar
+    $('#sAdd').onclick=()=>abrirEditor(null,{...pre,fotos:fotosScan(),estado:'garaje'});
+    $('#sWish').onclick=()=>abrirEditor(null,{...pre,fotos:fotosScan(),estado:'wishlist'});
     if(SCAN_CANDS.length){const g=$('#scanCands');
-      g.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const c=buscaCat(b.dataset.add);abrirEditor(null,{...desdeCat(c),formato:i.formato,etiquetas:i.etiquetas,foto_data:data,estado:'garaje'})});
+      g.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const c=buscaCat(b.dataset.add);abrirEditor(null,{...desdeCat(c),formato:i.formato,etiquetas:i.etiquetas,fotos:fotosScan(),estado:'garaje'})});
       g.querySelectorAll('[data-wish]').forEach(b=>b.onclick=async()=>{const c=buscaCat(b.dataset.wish);try{await api('/api/piezas',{method:'POST',body:{...desdeCat(c),estado:'wishlist'}});toast('Añadido a la wishlist');b.textContent='♥'}catch(e){toast(e.message)}});
     }
   }catch(err){$('#scanRes').innerHTML=`<div class="box" style="margin-top:12px;color:var(--bad)">${esc(err.message)}</div>`}
-};
+}
 
 /* ---------- estadísticas ---------- */
 function barras(lista,campo='n',fmt=v=>v){const max=Math.max(1e-9,...lista.map(x=>x[campo]||0));

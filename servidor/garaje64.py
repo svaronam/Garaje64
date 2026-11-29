@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.6"
+VERSION = "0.4.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -166,6 +166,7 @@ MIGRACIONES = [
     "ALTER TABLE piezas ADD COLUMN busqueda TEXT",
     "ALTER TABLE piezas ADD COLUMN valor_mercado REAL",
     "ALTER TABLE piezas ADD COLUMN valor_mercado_fecha TEXT",
+    "ALTER TABLE piezas ADD COLUMN fotos_extra TEXT",   # JSON con las fotos de galería (la principal es «foto»)
 ]
 
 # valor que cuenta para la cartera: mercado si se tasa; si no, el manual; si no, lo pagado
@@ -588,6 +589,39 @@ def guardar_foto(data_url):
     with open(os.path.join(PHOTOS, nombre), "wb") as f:
         f.write(raw)
     return nombre
+
+
+NOMBRE_FOTO = re.compile(r"[0-9a-f]{32}\.\w+")
+MAX_FOTOS = 12
+
+
+def fotos_extra(p):
+    try:
+        lista = json.loads(p.get("fotos_extra") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [n for n in lista if isinstance(n, str) and NOMBRE_FOTO.fullmatch(n)]
+
+
+def procesar_fotos(lista, previas):
+    """lista ordenada de {"archivo": nombre} (ya guardada) o {"data": dataURL} (nueva); la primera es
+    la principal. Devuelve (principal, extras, a_borrar). Si algo falla, borra lo recién guardado."""
+    nuevas, creadas = [], []
+    try:
+        for f in (lista or [])[:MAX_FOTOS]:
+            if not isinstance(f, dict):
+                continue
+            if f.get("archivo") in previas and f["archivo"] not in nuevas:
+                nuevas.append(f["archivo"])
+            elif f.get("data"):
+                n = guardar_foto(f["data"])
+                creadas.append(n)
+                nuevas.append(n)
+    except Exception:
+        for n in creadas:
+            borrar_foto(n)
+        raise
+    return (nuevas[0] if nuevas else None), nuevas[1:], [n for n in previas if n not in nuevas]
 
 
 def borrar_foto(nombre):
@@ -1786,9 +1820,13 @@ class H(BaseHTTPRequestHandler):
                 return self._json(listar_piezas(qs))
             if m == "POST":
                 d = self._body()
-                foto = guardar_foto(d["foto_data"]) if d.get("foto_data") else None
+                if isinstance(d.get("fotos"), list):
+                    foto, extras, _ = procesar_fotos(d["fotos"], [])
+                else:  # compatibilidad: una sola foto
+                    foto, extras = (guardar_foto(d["foto_data"]) if d.get("foto_data") else None), []
                 datos = limpiar_pieza(d)
                 datos["foto"] = foto
+                datos["fotos_extra"] = json.dumps(extras)
                 datos["creado"] = datos["actualizado"] = time.time()
                 with _db_lock, db() as con:
                     if not datos.get("catalogo_id"):
@@ -1801,8 +1839,9 @@ class H(BaseHTTPRequestHandler):
                         if ya:
                             con.execute("UPDATE piezas SET cantidad=cantidad+?, actualizado=? WHERE id=?",
                                         (datos.get("cantidad") or 1, time.time(), ya["id"]))
-                            if foto:
-                                borrar_foto(foto)
+                            for n in [foto] + extras:
+                                if n:
+                                    borrar_foto(n)
                             return self._json({"id": ya["id"], "sumado": True})
                     cols = ",".join(datos)
                     cur = con.execute(f"INSERT INTO piezas ({cols}) VALUES ({','.join('?' * len(datos))})",
@@ -1827,20 +1866,36 @@ class H(BaseHTTPRequestHandler):
             if m == "PUT":
                 d = self._body()
                 datos = limpiar_pieza(d, parcial=True)
-                if "foto_data" in d:
-                    borrar_foto(actual["foto"])
+                previas = [n for n in [actual["foto"]] + fotos_extra(dict(actual)) if n]
+                a_borrar = []
+                if isinstance(d.get("fotos"), list):
+                    foto, extras, a_borrar = procesar_fotos(d["fotos"], previas)
+                    datos["foto"], datos["fotos_extra"] = foto, json.dumps(extras)
+                elif "foto_data" in d:  # compatibilidad: una sola foto
+                    a_borrar = [actual["foto"]] if actual["foto"] else []
                     datos["foto"] = guardar_foto(d["foto_data"]) if d["foto_data"] else None
                 datos["actualizado"] = time.time()
                 with _db_lock, db() as con:
                     con.execute(f"UPDATE piezas SET {', '.join(k + '=?' for k in datos)} WHERE id=?",
                                 list(datos.values()) + [pid])
+                    # el modelo del catálogo sigue a la foto principal de la pieza
+                    if "foto" in datos and actual["catalogo_id"]:
+                        c = con.execute("SELECT imagen FROM catalogo WHERE id=?", (actual["catalogo_id"],)).fetchone()
+                        if c and (not c["imagen"] or c["imagen"] in ["/fotos/" + n for n in previas]):
+                            con.execute("UPDATE catalogo SET imagen=? WHERE id=?",
+                                        ("/fotos/" + datos["foto"] if datos["foto"] else "", actual["catalogo_id"]))
+                for n in a_borrar:
+                    borrar_foto(n)
                 return self._json({"ok": True})
             if m == "DELETE":
                 with _db_lock, db() as con:
                     con.execute("DELETE FROM piezas WHERE id=?", (pid,))
-                    if actual["foto"]:  # el modelo del catálogo no debe quedarse con una foto borrada
-                        con.execute("UPDATE catalogo SET imagen='' WHERE imagen=?", ("/fotos/" + actual["foto"],))
-                borrar_foto(actual["foto"])
+                    for n in [actual["foto"]] + fotos_extra(dict(actual)):
+                        if n:  # el modelo del catálogo no debe quedarse con una foto borrada
+                            con.execute("UPDATE catalogo SET imagen='' WHERE imagen=?", ("/fotos/" + n,))
+                for n in [actual["foto"]] + fotos_extra(dict(actual)):
+                    if n:
+                        borrar_foto(n)
                 return self._json({"ok": True})
 
         if p == "/api/piezas/facetas" and m == "GET":
