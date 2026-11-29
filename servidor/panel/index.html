@@ -83,6 +83,16 @@ label{display:block;font-size:12px;color:var(--dim);margin:10px 0 4px}
 .fth.on{border-color:var(--acc)}
 .fth .st{position:absolute;left:4px;top:1px;font-size:13px;color:var(--acc);text-shadow:0 0 3px #000}
 .fth .x{position:absolute;right:-7px;top:-7px;width:22px;height:22px;border-radius:50%;background:#000d;color:#fff;border:1px solid var(--line);font-size:11px;line-height:1;padding:0;cursor:pointer}
+.fstrip .fth{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:opacity .2s,transform .2s}
+.fth.hueco{opacity:.22;border-style:dashed;transform:scale(.92)}
+.fth.hueco .x,.fth.hueco .st{visibility:hidden}
+.fstrip.arrastrando .fth:not(.hueco){animation:tiembla .28s ease-in-out infinite alternate}
+.fstrip.arrastrando .fth:nth-child(2n){animation-delay:-.14s}
+@keyframes tiembla{from{transform:rotate(-1.6deg)}to{transform:rotate(1.6deg)}}
+.flota{position:fixed;z-index:999;pointer-events:none;border-radius:12px;background:#0d0f12 center/cover no-repeat;
+  border:2px solid var(--acc);box-shadow:0 18px 40px #000c,0 0 0 4px #ff7a1a33;will-change:transform;
+  transition:transform .18s cubic-bezier(.2,.9,.3,1.3),box-shadow .2s}
+.flota.suelta{transition:transform .22s cubic-bezier(.3,.7,.4,1),left .22s cubic-bezier(.3,.7,.4,1),top .22s cubic-bezier(.3,.7,.4,1),box-shadow .22s;box-shadow:0 2px 6px #0006}
 .fadd{flex:none;width:62px;height:62px;border-radius:10px;border:2px dashed var(--line);background:none;color:var(--dim);font-size:26px;cursor:pointer}
 .photo.llena{border-style:solid}
 .photo{position:relative;overflow:hidden;width:100%;aspect-ratio:4/5;border-radius:12px;background:#0d0f12;border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;color:var(--dim);cursor:pointer}
@@ -190,7 +200,7 @@ pre.log{background:#0d0f12;border-radius:10px;padding:10px;font-size:12px;max-he
     <input type="file" accept="image/*" capture="environment" multiple id="scanInput" class="hide">
     <input type="file" accept="image/*" multiple id="scanMas" class="hide">
     <div class="fstrip hide" id="scanStrip"></div>
-    <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más con «+» (trasera, base…). Solo la ★ se envía a la IA; toca otra para hacerla principal.</p>
+    <p class="muted hide" id="scanAyuda" style="margin:4px 0 0">Añade más con «+» (trasera, base…). Solo la ★ se envía a la IA; toca otra para hacerla principal o mantenla pulsada para moverla.</p>
     <div id="scanReid"></div>
     <div id="scanRes"></div>
   </section>
@@ -501,9 +511,78 @@ $$('#eEstado button').forEach(b=>b.onclick=()=>setEstado(b.dataset.e));
 function tiraFotos(cont,fotos,cb){
   cont.innerHTML=fotos.map((f,i)=>`<div class="fth ${i?'':'on'}" data-i="${i}" style="background-image:url('${esc(f.src)}')" title="${i?'Tocar para hacerla principal':'Foto principal'}">${i?'':'<span class="st">★</span>'}<button class="x" data-x="${i}" aria-label="Quitar foto">✕</button></div>`).join('')
     +(fotos.length<12?'<button class="fadd" aria-label="Añadir fotos">+</button>':'');
-  cont.querySelectorAll('.fth').forEach(el=>el.onclick=e=>{if(e.target.dataset.x!=null)return;const i=+el.dataset.i;if(i){const[f]=fotos.splice(i,1);fotos.unshift(f);cb.cambio()}});
+  cont.querySelectorAll('.fth').forEach(el=>el.onclick=e=>{if(e.target.dataset.x!=null||cont._tras)return;const i=+el.dataset.i;if(i){const[f]=fotos.splice(i,1);fotos.unshift(f);cb.cambio()}});
+  arrastrable(cont,fotos,cb);
   cont.querySelectorAll('[data-x]').forEach(b=>b.onclick=e=>{e.stopPropagation();fotos.splice(+b.dataset.x,1);cb.cambio()});
   const add=cont.querySelector('.fadd');if(add)add.onclick=cb.anadir;
+}
+/* mantener pulsada una miniatura: sale flotando y se puede mover a otra posición */
+function arrastrable(cont,fotos,cb){
+  cont._fotos=fotos;cont._cb=cb;  // la lista puede cambiar (otro coche, otra pieza): se usa siempre la última
+  if(cont._arr)return;cont._arr=1;
+  let D=null;
+  const ths=()=>[...cont.querySelectorAll('.fth')];
+  const fin=()=>{clearTimeout(D&&D.t);D=null};
+  cont.addEventListener('contextmenu',e=>{if(e.target.closest('.fth'))e.preventDefault()});
+  cont.addEventListener('pointerdown',e=>{
+    const el=e.target.closest('.fth');if(!el||e.target.dataset.x!=null||(e.pointerType==='mouse'&&e.button))return;
+    D={el,x:e.clientX,y:e.clientY,id:e.pointerId,on:false};
+    D.t=setTimeout(()=>empezar(e),e.pointerType==='mouse'?180:320);
+  });
+  function empezar(){
+    if(!D)return;const el=D.el,r=el.getBoundingClientRect();
+    D.on=true;cont._tras=true;try{cont.setPointerCapture(D.id)}catch(_){}
+    navigator.vibrate&&navigator.vibrate(18);
+    const f=document.createElement('div');f.className='flota';
+    f.style.cssText=`left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;background-image:${el.style.backgroundImage}`;
+    document.body.appendChild(f);D.f=f;D.dx=D.x-r.left;D.dy=D.y-r.top;D.w=r.width;
+    requestAnimationFrame(()=>f.style.transform='scale(1.25) rotate(-4deg)');
+    el.classList.add('hueco');cont.classList.add('arrastrando');
+    D.raf=requestAnimationFrame(autoScroll);
+  }
+  function autoScroll(){
+    if(!D||!D.on)return;const r=cont.getBoundingClientRect(),m=44;
+    const v=D.cx<r.left+m?-(r.left+m-D.cx)/4:D.cx>r.right-m?(D.cx-(r.right-m))/4:0;
+    if(v){cont.scrollLeft+=v;recolocar()}
+    D.raf=requestAnimationFrame(autoScroll);
+  }
+  function recolocar(){
+    const el=D.el,otros=ths().filter(x=>x!==el);
+    let antes=otros.find(x=>{const r=x.getBoundingClientRect();return D.cx<r.left+r.width/2});
+    const ref=antes||cont.querySelector('.fadd');
+    if((ref?ref.previousElementSibling:cont.lastElementChild)===el)return;
+    // FLIP: las demás miniaturas se deslizan a su nuevo sitio
+    const pos=new Map(otros.map(x=>[x,x.getBoundingClientRect().left]));
+    cont.insertBefore(el,ref);
+    otros.forEach(x=>{const d=pos.get(x)-x.getBoundingClientRect().left;if(!d)return;
+      x.animate([{translate:d+'px 0'},{translate:'0 0'}],{duration:220,easing:'cubic-bezier(.2,.8,.3,1)'})});
+  }
+  cont.addEventListener('pointermove',e=>{
+    if(!D||e.pointerId!==D.id)return;
+    if(!D.on){if(Math.hypot(e.clientX-D.x,e.clientY-D.y)>9)fin();return}  // se movió antes: es un deslizamiento normal
+    e.preventDefault();D.cx=e.clientX;
+    D.f.style.left=(e.clientX-D.dx)+'px';D.f.style.top=(e.clientY-D.dy)+'px';
+    D.f.style.transform=`scale(1.25) rotate(${Math.max(-8,Math.min(8,(e.movementX||0)*1.5))-2}deg)`;
+    recolocar();
+  });
+  // en el móvil hay que frenar el scroll de la tira mientras se arrastra
+  cont.addEventListener('touchmove',e=>{if(D&&D.on)e.preventDefault()},{passive:false});
+  const soltar=e=>{
+    if(!D||(e&&e.pointerId!==D.id))return;
+    if(!D.on){fin();return}
+    cancelAnimationFrame(D.raf);
+    const {el,f}=D,r=el.getBoundingClientRect();D=null;
+    f.classList.add('suelta');f.style.left=r.left+'px';f.style.top=r.top+'px';f.style.transform='scale(1) rotate(0)';
+    cont.classList.remove('arrastrando');
+    setTimeout(()=>{
+      f.remove();
+      const orden=ths().map(x=>+x.dataset.i),cambio=orden.some((v,k)=>v!==k);
+      if(cambio){const fs=cont._fotos,copia=fs.slice();orden.forEach((v,k)=>fs[k]=copia[v]);cont._cb.cambio()}
+      else el.classList.remove('hueco');
+      setTimeout(()=>cont._tras=false,50);
+    },230);
+  };
+  cont.addEventListener('pointerup',soltar);cont.addEventListener('pointercancel',soltar);
 }
 /* carrusel: diapositivas + puntos; el contador se actualiza al deslizar (listener global) */
 function fotosDe(p){let ex=[];try{ex=JSON.parse(p.fotos_extra||'[]')}catch(e){}return [p.foto,...ex].filter(Boolean).map(n=>'/fotos/'+n)}
