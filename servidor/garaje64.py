@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -445,6 +445,8 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True):
             save_config(cfg)
             print(f"[gemini] modelo {modelo} retirado; paso a {cfg['gemini_modelo']}", flush=True)
             return gemini_identificar(img_b64, mime, _reintento=False, _con_razonamiento=_con_razonamiento)
+        if e.code == 429:
+            raise ValueError(mensaje_cuota(cuerpo, modelo))
         raise ValueError(f"Gemini respondió {e.code}: {cuerpo[:300]}")
     except (TimeoutError, OSError) as e:
         if isinstance(e, urllib.error.URLError) and not isinstance(getattr(e, "reason", None), TimeoutError):
@@ -454,6 +456,32 @@ def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True):
     texto = js["candidates"][0]["content"]["parts"][0]["text"]
     texto = re.sub(r"^```(json)?|```$", "", texto.strip()).strip()
     return json.loads(texto)
+
+
+def mensaje_cuota(cuerpo, modelo):
+    """Explica en claro un 429 de Gemini: qué límite se ha agotado y cuándo se puede volver a probar."""
+    print(f"[gemini] cuota agotada ({modelo}): {cuerpo[:2000]}", flush=True)
+    metricas = " ".join(re.findall(r'"quotaId"\s*:\s*"([^"]+)"', cuerpo)) + " " + cuerpo
+    espera = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', cuerpo)
+    if re.search(r"PerDay|per_day|PerProjectPerDay", metricas, re.I):
+        limite = "el límite diario"
+        cuando = "Se renueva cada día a las 9:00 (hora de España, medianoche en California)."
+    elif re.search(r"PerMinute|per_minute", metricas, re.I):
+        limite = "el límite por minuto"
+        cuando = "Espera un minuto y vuelve a probar."
+    else:
+        limite = "la cuota"
+        cuando = ""
+    if espera:
+        seg = int(float(espera.group(1)))
+        if seg < 120:
+            cuando = f"Podrás volver a probar en {seg} s."
+        elif seg < 5400:
+            cuando = f"Podrás volver a probar en unos {round(seg / 60)} min."
+        else:
+            cuando = f"Podrás volver a probar en unas {round(seg / 3600)} h."
+    return (f"Has agotado {limite} del plan gratuito de Gemini ({modelo}). {cuando} "
+            "La cuota es por proyecto de Google: si usas la misma API key en otras apps, la comparten.").strip()
 
 
 def normal(s):
