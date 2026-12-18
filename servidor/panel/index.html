@@ -752,12 +752,15 @@ $('#scanMas').onchange=async e=>{  // fotos extra: no se mandan a la IA
   const n=await leerVarias([...e.target.files].slice(0,12-SCAN_FOTOS.length),1280); e.target.value='';
   SCAN_FOTOS.push(...n); pintarScan();
 };
-async function identificar(){
+async function identificar(op={}){
   const p=SCAN_FOTOS[0]; if(!p)return;
   SCAN_HECHA=p.src; pintarScan();
   $('#scanRes').innerHTML='<div class="spin"></div><p class="muted" style="text-align:center">Identificando…</p>';
   try{
-    const r=await api('/api/escanear',{method:'POST',body:{foto_data:p.data}});  // solo la principal
+    const body={foto_data:p.data};  // normalmente solo la principal
+    if(op.todas)body.fotos_extra=SCAN_FOTOS.slice(1,4).map(f=>f.data);
+    if(op.pista)body.pista=op.pista;
+    const r=await api('/api/escanear',{method:'POST',body});
     const i=r.identificado||{}; SCAN_CANDS=r.candidatos||[];
     const pre={nombre:i.nombre,marca:i.marca,anio:i.anio,serie:i.serie,color:i.color,formato:i.formato,etiquetas:i.etiquetas};
     $('#scanRes').innerHTML=`<div class="box" style="margin-top:12px">
@@ -765,11 +768,17 @@ async function identificar(){
       <div style="font-size:18px;font-weight:800;margin:4px 0">${esc(i.nombre||'¿?')}</div>
       <div class="muted">${esc([i.marca,i.anio,i.serie,i.color].filter(Boolean).join(' · '))}${(i.etiquetas||[]).length?' · '+esc(i.etiquetas.join(', ')):''}</div>
       ${(i.alternativas||[]).length?`<div class="muted" style="margin-top:4px">También podría ser: ${esc(i.alternativas.join(', '))}</div>`:''}
-      <div class="row" style="margin-top:10px"><button class="btn p" id="sAdd">Añadir tal cual</button><button class="btn" id="sWish">A la wishlist</button></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn p" id="sAdd">Añadir tal cual</button><button class="btn" id="sWish">A la wishlist</button></div>
+      <details style="margin-top:10px"${op.todas||op.pista?' open':''}><summary class="muted" style="cursor:pointer">¿No es este? Volver a identificar</summary>
+        <input id="sPista" placeholder="Pista opcional: «Trends Hobby», «Le Mans 2024 #91»…" value="${esc(op.pista||'')}" style="margin-top:8px">
+        <button class="btn" id="sOtra" style="width:100%;margin-top:6px">${SCAN_FOTOS.length>1?`Identificar con ${Math.min(4,SCAN_FOTOS.length)} fotos`:'Identificar otra vez'}${' (usa más cuota)'.repeat(SCAN_FOTOS.length>1)}</button>
+      </details></div>
       <h2>Coincidencias en tu catálogo</h2>
       ${SCAN_CANDS.length?'<div class="grid" id="scanCands">'+SCAN_CANDS.map(c=>tarjetaCat(c)).join('')+'</div>':'<p class="muted">No está en tu catálogo todavía. Añádelo tal cual y quedará guardado para la próxima vez.</p>'}`;
     // las fotos se toman al pulsar, así entran también las que añadas después de identificar
     $('#sAdd').onclick=()=>abrirEditor(null,{...pre,fotos:fotosScan(),estado:'garaje'});
+    $('#sOtra').onclick=()=>identificar({todas:SCAN_FOTOS.length>1,pista:$('#sPista').value.trim()});
+    $('#sPista').onkeydown=e=>{if(e.key==='Enter')$('#sOtra').click()};
     $('#sWish').onclick=()=>abrirEditor(null,{...pre,fotos:fotosScan(),estado:'wishlist'});
     if(SCAN_CANDS.length){const g=$('#scanCands');
       g.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const c=buscaCat(b.dataset.add);abrirEditor(null,{...desdeCat(c),formato:i.formato,etiquetas:i.etiquetas,fotos:fotosScan(),estado:'garaje'})});

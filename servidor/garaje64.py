@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, "datos")
 PHOTOS = os.path.join(DATA, "fotos")
@@ -410,12 +410,22 @@ def guardar_catalogo(lista):
 
 # ---------------------------------------------------------------- escáner
 PROMPT_SCAN = """Eres un experto en coches de colección diecast a escala 1:64
-(Hot Wheels, Matchbox, Majorette, Mini GT, Tarmac Works, Kaido House, Pop Race, BBR...).
-Identifica el coche de la foto. Siempre está en su embalaje: blister (carta) o caja.
-Lee con atención el texto impreso: nombre del modelo, marca, serie, número de la serie
-(p.ej. 3/10), año y número de colección o referencia si aparecen. Usa la forma y el color
-del coche solo para confirmar o desempatar. Responde SOLO con JSON con estas claves:
-{"marca": str, "nombre": str (nombre del casting/modelo tal y como lo usa la marca),
+(Hot Wheels, Matchbox, Majorette, Mini GT, Tarmac Works, Trends Hobby, Inno64, Kaido House,
+Pop Race, Tomica, Tomytec, Time Micro, BBR, Spark...).
+Identifica el coche de la foto. Siempre está en su embalaje: blister (carta) o caja; a veces
+el coche está fuera, encima de su caja.
+REGLAS:
+- "marca" es el fabricante de la MINIATURA (el logo del embalaje: Hot Wheels, Mini GT, Trends Hobby...),
+  NUNCA la marca del coche real (Porsche, Nissan...).
+- "nombre" es el modelo tal y como está IMPRESO en el embalaje (p.ej. "Porsche 911 GT3 R").
+  Si el embalaje indica dorsal, equipo o carrera, añádelos (p.ej. "#91 ... 24h Le Mans 2024").
+  NO inventes carrera, año ni equipo por la decoración: si no está impreso y no estás seguro,
+  no lo pongas y baja la confianza.
+- "anio" es el año impreso en el embalaje (de la carrera o de la edición), o null si no aparece.
+- Lee todo el texto visible (frontal, laterales, trasera). Si hay varias fotos, son del mismo coche
+  desde varios ángulos: combínalas.
+Usa la forma y la decoración solo para confirmar o desempatar. Responde SOLO con JSON con estas claves:
+{"marca": str, "nombre": str,
  "serie": str, "anio": int|null, "color": str, "formato": "blister"|"caja",
  "etiquetas": [str] (p.ej. "Treasure Hunt", "Super Treasure Hunt", "RLC", "Premium"),
  "confianza": numero 0-1, "alternativas": [str] (otros modelos posibles)}"""
@@ -429,19 +439,24 @@ MODELOS_LIGEROS = ("gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview") 
 
 
 def gemini_identificar(img_b64, mime, _reintento=True, _con_razonamiento=True, _modelo=None, _intento=0,
-                       _probados=()):
+                       _probados=(), extra=(), pista=""):
+    """extra: más fotos del mismo coche [(mime, b64)]; pista: texto del usuario para orientar a la IA."""
     cfg = load_config()
     key = cfg.get("gemini_api_key", "").strip()
     if not key:
         raise ValueError("Falta la API key de Gemini (pestaña Ajustes)")
     modelo = _modelo or cfg.get("gemini_modelo") or DEFAULT_CONFIG["gemini_modelo"]
-    sigue = dict(_reintento=_reintento, _con_razonamiento=_con_razonamiento, _modelo=_modelo, _probados=_probados)
+    sigue = dict(_reintento=_reintento, _con_razonamiento=_con_razonamiento, _modelo=_modelo, _probados=_probados,
+                 extra=extra, pista=pista)
+    texto = PROMPT_SCAN + (f"\nPista del coleccionista (úsala, pero comprueba que encaja con la foto): {pista[:200]}"
+                           if pista else "")
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
            f"{modelo}:generateContent")
     body = {
         "contents": [{"parts": [
-            {"text": PROMPT_SCAN},
+            {"text": texto},
             {"inline_data": {"mime_type": mime, "data": img_b64}},
+            *[{"inline_data": {"mime_type": m2, "data": b2}} for m2, b2 in list(extra)[:3]],
         ]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
     }
@@ -2215,7 +2230,13 @@ class H(BaseHTTPRequestHandler):
             mm = re.match(r"data:(image/[\w+]+);base64,(.*)$", d.get("foto_data", ""), re.S)
             if not mm:
                 raise ValueError("Imagen no válida")
-            ident = gemini_identificar(mm.group(2), mm.group(1))
+            extra = []
+            for fd in (d.get("fotos_extra") or [])[:3]:  # «probar con todas las fotos»
+                m2 = re.match(r"data:(image/[\w+]+);base64,(.*)$", fd or "", re.S)
+                if m2:
+                    extra.append((m2.group(1), m2.group(2)))
+            ident = gemini_identificar(mm.group(2), mm.group(1), extra=extra,
+                                       pista=str(d.get("pista") or "").strip())
             if ident.get("formato") not in ("blister", "caja"):
                 ident["formato"] = "blister"
             cands = candidatos_catalogo(ident.get("nombre"), ident.get("marca"), ident.get("anio"))
